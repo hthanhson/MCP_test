@@ -54,6 +54,27 @@ def test_notification_returns_202():
     assert body is None
 
 
+def test_tool_schemas_copilot_studio_compatible():
+    """No union types and every array schema must declare items."""
+    _, tools_resp, _ = _rpc("tools/list")
+    tools = tools_resp["result"]["tools"]
+
+    def check(obj, path):
+        if isinstance(obj, dict):
+            t = obj.get("type")
+            assert not isinstance(t, list), f"Union type at {path}: {t}"
+            if t == "array":
+                assert isinstance(obj.get("items"), dict), f"Array missing items at {path}"
+            for k, v in obj.items():
+                check(v, f"{path}.{k}")
+        elif isinstance(obj, list):
+            for i, v in enumerate(obj):
+                check(v, f"{path}[{i}]")
+
+    for tool in tools:
+        check(tool["inputSchema"], tool["name"])
+
+
 def test_tools_list_and_ui_resources_contract():
     _, tools_resp, _ = _rpc("tools/list")
     tools = tools_resp["result"]["tools"]

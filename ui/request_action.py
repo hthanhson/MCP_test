@@ -167,7 +167,7 @@ _JS = """
           const key = ev.target.getAttribute("data-key");
           state.requests[idx][key] = ev.target.value.trim();
           if (key === "action" && ev.target.value === "Hủy") {
-            state.requests[idx].newProcessStatusId = 4;
+            state.requests[idx].newProcessStatusId = "4";
             state.requests[idx].newStatusLabel = "Đã hủy";
           }
           runValidation();

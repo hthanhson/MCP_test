@@ -165,10 +165,41 @@ def test_build_form_config_off_empty():
             "checkPhaseId": "10",
             "formType": "OFF",
             "reviewStreamCode": "0NF",
+            "year": "2027",
             "startDate": "2027-01-01",
             "endDate": "2027-01-31",
-            "orgIds": ["45002501"],
+            "orgIds": "45002501, 45000010",
         }
     )
     assert res["valid"] is True
     assert res["formConfig"] == ""
+
+
+def test_string_numeric_coercion_and_invalid_year():
+    ok = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "7949117.1", "requestTypeId": " 2 ", "action": "Hủy", "newProcessStatusId": "4"},
+            ],
+        }
+    )
+    assert ok["valid"] is True
+    assert ok["rows"][0]["requestTypeId"] == 2
+    assert ok["rows"][0]["newProcessStatusId"] == 4
+
+    bad_year = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM",
+            "checkPhaseId": "10",
+            "formType": "OFF",
+            "reviewStreamCode": "0NF",
+            "year": "abc",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "orgIds": "45002501",
+        }
+    )
+    assert bad_year["valid"] is False
+    assert any("Năm đánh giá" in e for e in bad_year["errors"])

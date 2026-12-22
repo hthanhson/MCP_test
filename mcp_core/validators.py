@@ -51,6 +51,24 @@ def _is_valid_time_compact(value: str) -> bool:
         return False
 
 
+def _parse_int_field(value: Any) -> tuple[int | None, str]:
+    """Convert numeric string/int to int while preserving '?' and blanks."""
+    if value is None:
+        return None, ""
+    text = str(value).strip()
+    if text == "" or text == "?":
+        return None, text
+    return int(text), text
+
+
+def _parse_org_ids(org_ids: Any) -> list[str]:
+    if isinstance(org_ids, str):
+        return [o.strip() for o in org_ids.split(",") if o.strip()]
+    if isinstance(org_ids, list):
+        return [str(o).strip() for o in org_ids if str(o).strip()]
+    return []
+
+
 def _parse_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
@@ -121,15 +139,14 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             continue
 
         raw_type = row.get("requestTypeId")
-        if raw_type in (None, "", "?"):
-            errors.append(f"Dòng {idx} ({req_id or '?'}): chưa xác định loại yêu cầu (requestTypeId).")
-            type_id = None
-        else:
-            try:
-                type_id = int(str(raw_type).strip())
-            except ValueError:
-                errors.append(f"Dòng {idx} ({req_id}): loại yêu cầu '{raw_type}' không phải số.")
-                type_id = None
+        type_id: int | None = None
+        try:
+            type_id, type_text = _parse_int_field(raw_type)
+            if type_id is None:
+                errors.append(f"Dòng {idx} ({req_id or '?'}): chưa xác định loại yêu cầu (requestTypeId).")
+        except ValueError:
+            type_text = str(raw_type).strip()
+            errors.append(f"Dòng {idx} ({req_id}): loại yêu cầu '{type_text}' không phải số.")
 
         blocked = False
         if type_id in NOTE_ONLY_REQUEST_TYPES:
@@ -148,21 +165,17 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         action = str(row.get("action") or "Hủy").strip()
         raw_status = row.get("newProcessStatusId")
         status_id: int | None = None
-        if action.lower().startswith("h"):
-            status_id = 4 if raw_status in (None, "", "?") else None
-            if status_id is None:
-                try:
-                    status_id = int(str(raw_status).strip())
-                except ValueError:
-                    errors.append(f"Dòng {idx} ({req_id}): trạng thái '{raw_status}' không hợp lệ.")
-        else:
-            if raw_status in (None, "", "?"):
-                errors.append(f"Dòng {idx} ({req_id}): cần điền mã trạng thái mới / hiện tại (processStatusId).")
+        try:
+            parsed_status, status_text = _parse_int_field(raw_status)
+            if action.lower().startswith("h"):
+                status_id = 4 if parsed_status is None and status_text in ("", "?") else parsed_status
             else:
-                try:
-                    status_id = int(str(raw_status).strip())
-                except ValueError:
-                    errors.append(f"Dòng {idx} ({req_id}): mã trạng thái '{raw_status}' không phải số.")
+                status_id = parsed_status
+                if status_id is None:
+                    errors.append(f"Dòng {idx} ({req_id}): cần điền mã trạng thái mới / hiện tại (processStatusId).")
+        except ValueError:
+            status_text = str(raw_status).strip()
+            errors.append(f"Dòng {idx} ({req_id}): mã trạng thái '{status_text}' không phải số.")
 
         for field_key, label in (("startDate", "Ngày bắt đầu"), ("endDate", "Ngày kết thúc")):
             val = str(row.get(field_key) or "").strip()
@@ -275,9 +288,7 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
             f"Thời gian: {start_date or '-'} → {end_date or '-'}",
         ] if line]
         if mode == "create_phase":
-            org_ids = payload.get("orgIds") or []
-            if isinstance(org_ids, str):
-                org_ids = [o.strip() for o in org_ids.split(",") if o.strip()]
+            org_ids = _parse_org_ids(payload.get("orgIds"))
             if not org_ids:
                 errors.append("Chưa chọn đơn vị áp dụng.")
             summary_lines.append(f"Theo quý: {'Có' if payload.get('isQuarterly') else 'Không'}")
@@ -296,9 +307,16 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     check_phase_id = str(payload.get("checkPhaseId") or "").strip()
     form_type = str(payload.get("formType") or "").strip()
     stream_code = str(payload.get("reviewStreamCode") or "").strip()
-    org_ids = payload.get("orgIds") or []
-    if isinstance(org_ids, str):
-        org_ids = [o.strip() for o in org_ids.split(",") if o.strip()]
+    raw_year = payload.get("year")
+    if raw_year not in (None, ""):
+        try:
+            year_val, _ = _parse_int_field(raw_year)
+            if year_val is not None and (year_val < 2000 or year_val > 2100):
+                errors.append(f"Năm đánh giá '{raw_year}' không hợp lệ.")
+        except ValueError:
+            errors.append(f"Năm đánh giá '{raw_year}' phải là số nguyên.")
+
+    org_ids = _parse_org_ids(payload.get("orgIds"))
 
     if not check_phase_id:
         errors.append("Chưa chọn kỳ đánh giá.")

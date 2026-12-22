@@ -414,6 +414,8 @@ _JS = """
     const f = state.form;
     const phase = state.checkPhases.find((p) => String(p.id) === String(f.checkPhaseId));
     const payload = Object.assign({ mode: state.mode }, f, {
+      year: String(f.year ?? "").trim(),
+      orgIds: Array.isArray(f.orgIds) ? f.orgIds.join(",") : String(f.orgIds || ""),
       phaseStartDate: phase ? phase.startDate : "",
       phaseEndDate: phase ? phase.endDate : "",
     });
@@ -448,7 +450,11 @@ _JS = """
     if (Array.isArray(data.reviewStreams) && data.reviewStreams.length) state.reviewStreams = data.reviewStreams;
     if (Array.isArray(data.warnings)) state.warnings = data.warnings;
     if (data.prefill && typeof data.prefill === "object") {
-      state.form = Object.assign({}, state.form, data.prefill);
+      const merged = Object.assign({}, state.form, data.prefill);
+      if (typeof merged.orgIds === "string") {
+        merged.orgIds = merged.orgIds.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+      state.form = merged;
     }
     state.lastValidation = null;
     renderTabs();
