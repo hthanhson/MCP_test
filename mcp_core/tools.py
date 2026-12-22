@@ -1,0 +1,615 @@
+"""MCP tool definitions and handlers for ILVG Agent Custom UIs."""
+
+import json
+from typing import Any, Callable
+
+from .config import (
+    DEFAULT_CSP,
+    MCP_APPS_MIME_TYPE,
+    REQUEST_TYPE_LABELS,
+    REVIEW_STREAMS,
+    SDP_REQUEST_URL_TEMPLATE,
+    UI_URIS,
+)
+from .mock_data import MOCK_BY_TOOL
+from .validators import build_form_config, validate_request_action
+
+
+def _text_result(text: str, structured: dict[str, Any], is_error: bool = False) -> dict[str, Any]:
+    return {
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": structured,
+        "isError": is_error,
+    }
+
+
+def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
+    tickets = args.get("tickets")
+    if not isinstance(tickets, list):
+        tickets = MOCK_BY_TOOL["ilvg_ticket_queue"]["tickets"]
+    max_visible = int(args.get("maxVisible") or 15)
+    title = str(args.get("title") or "Danh sách ticket ILVG đang mở").strip()
+
+    # Exclude Closed / Resolved / Canceled per settings.mcs.yml
+    excluded = {"closed", "resolved", "canceled", "cancelled"}
+    active = [
+        t for t in tickets
+        if isinstance(t, dict) and str(t.get("status") or "").strip().lower() not in excluded
+    ]
+    # Urgent (overdue / major incident) first
+    active.sort(
+        key=lambda t: (
+            0 if (t.get("isOverdue") or t.get("isMajorIncident")) else 1,
+            str(t.get("dueBy") or "9999"),
+        )
+    )
+    total = len(active)
+    overdue_count = sum(1 for t in active if t.get("isOverdue") or t.get("isMajorIncident"))
+    shown = active[:max_visible]
+    remaining = max(0, total - len(shown))
+
+    lines = [f"{title}: {total} ticket đang mở ({overdue_count} gấp/quá hạn)."]
+    for t in shown[:5]:
+        code = t.get("code") or t.get("id") or "?"
+        subj = str(t.get("subject") or "")[:60]
+        st = t.get("status") or ""
+        lines.append(f"- #{code}: {subj} ({st})")
+    if remaining > 0:
+        lines.append(f"(còn {remaining} ticket)")
+
+    structured = {
+        "title": title,
+        "maxVisible": max_visible,
+        "totalActive": total,
+        "overdueCount": overdue_count,
+        "remainingCount": remaining,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "tickets": active,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_permission_preview(args: dict[str, Any]) -> dict[str, Any]:
+    tickets = args.get("tickets")
+    if not isinstance(tickets, list) or not tickets:
+        tickets = MOCK_BY_TOOL["ilvg_permission_preview"]["tickets"]
+
+    label_map = {
+        "SE_GAN": "Sẽ gán",
+        "KHONG_CAN_CAP": "Không cần cấp",
+        "CAN_BO_SUNG": "Chưa đủ phê duyệt",
+        "CAN_BAN_XEM": "Cần bạn xem",
+        "LOI": "Lỗi",
+    }
+    lines = ["Bản xem trước phân quyền QTNS UAT:"]
+    for tk in tickets:
+        code = tk.get("ticketCode") or "?"
+        dec = label_map.get(str(tk.get("decision") or ""), str(tk.get("decision") or ""))
+        count = len(tk.get("items") or [])
+        lines.append(f"- Ticket #{code}: {dec} ({count} mục)")
+    lines.append("Vui lòng kiểm tra và xác nhận trên thẻ UI trước khi thực hiện.")
+
+    structured = {
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "tickets": tickets,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
+    mode = str(args.get("mode") or "cap_nhat_yeu_cau").strip()
+    ticket_code = str(args.get("ticketCode") or "").strip()
+    ticket_id = str(args.get("ticketId") or "").strip()
+    summary = str(args.get("summary") or "").strip()
+    requests = args.get("requests")
+    if not isinstance(requests, list):
+        requests = MOCK_BY_TOOL["ilvg_request_action_preview"]["requests"]
+
+    validation = validate_request_action({"mode": mode, "requests": requests})
+    action_title = "Mở khóa giải trình công ILVG" if mode == "mo_khoa_cong" else "Cập nhật / Hủy yêu cầu ILVG"
+    lines = [f"{action_title}" + (f" - Ticket #{ticket_code}" if ticket_code else "")]
+    if summary:
+        lines.append(f"Yêu cầu: {summary}")
+    lines.append(f"Số đơn: {len(requests)}. Trạng thái kiểm tra: {'Hợp lệ' if validation['valid'] else 'Cần bổ sung/kiểm tra'}.")
+    for err in validation["errors"]:
+        lines.append(f"- Lưu ý chặn: {err}")
+
+    structured = {
+        "mode": mode,
+        "ticketCode": ticket_code,
+        "ticketId": ticket_id,
+        "summary": summary,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "requests": requests,
+        "requestTypeLabels": {str(k): v for k, v in REQUEST_TYPE_LABELS.items()},
+        "validation": validation,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
+    mode = str(args.get("mode") or "create_form").strip()
+    ticket_code = str(args.get("ticketCode") or "").strip()
+    ticket_id = str(args.get("ticketId") or "").strip()
+    prefill = args.get("prefill") if isinstance(args.get("prefill"), dict) else {}
+    check_phases = args.get("checkPhases") if isinstance(args.get("checkPhases"), list) else []
+    org_units = args.get("orgUnits") if isinstance(args.get("orgUnits"), list) else []
+    review_streams = (
+        args.get("reviewStreams")
+        if isinstance(args.get("reviewStreams"), list) and args.get("reviewStreams")
+        else list(REVIEW_STREAMS)
+    )
+    warnings = args.get("warnings") if isinstance(args.get("warnings"), list) else []
+
+    mode_labels = {
+        "create_phase": "Tạo kỳ đánh giá QTNS",
+        "create_form": "Tạo biểu mẫu đánh giá QTNS",
+        "edit_phase": "Sửa kỳ đánh giá QTNS",
+        "edit_form": "Sửa biểu mẫu đánh giá QTNS",
+        "switch_pool": "Đổi người đánh giá trong pool KPI",
+    }
+    title = mode_labels.get(mode, "Quản lý đánh giá QTNS")
+    lines = [title + (f" - Ticket #{ticket_code}" if ticket_code else "")]
+    if prefill.get("name"):
+        lines.append(f"Đối tượng: {prefill['name']}")
+    lines.append("Mở biểu mẫu tương tác để kiểm tra, chỉnh sửa và xác nhận trước khi thực hiện.")
+
+    structured = {
+        "mode": mode,
+        "ticketCode": ticket_code,
+        "ticketId": ticket_id,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "prefill": prefill,
+        "checkPhases": check_phases,
+        "orgUnits": org_units,
+        "reviewStreams": review_streams,
+        "warnings": warnings,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
+    title = str(args.get("title") or "Kết quả xử lý ILVG").strip()
+    summary = str(args.get("summary") or "").strip()
+    results = args.get("results")
+    if not isinstance(results, list):
+        results = MOCK_BY_TOOL["ilvg_status_dashboard"]["results"]
+
+    ok_statuses = {"DA_GAN", "DA_HUY", "DA_MO_KHOA", "DA_CAP_NHAT", "DA_TAO", "KHONG_CAN_CAP"}
+    ok_count = sum(1 for r in results if str(r.get("status") or "") in ok_statuses)
+    note_count = sum(1 for r in results if str(r.get("status") or "") == "DA_GHI_NOTE")
+    review_count = sum(1 for r in results if str(r.get("status") or "") == "CAN_BAN_XEM")
+    err_count = sum(1 for r in results if str(r.get("status") or "") == "LOI")
+
+    lines = [f"{title}: {ok_count} thành công, {note_count} đã ghi note, {review_count} cần bạn xem, {err_count} lỗi."]
+    if summary:
+        lines.append(summary)
+
+    structured = {
+        "title": title,
+        "summary": summary,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "counts": {
+            "total": len(results),
+            "success": ok_count,
+            "note": note_count,
+            "review": review_count,
+            "error": err_count,
+        },
+        "results": results,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_validate_request_action(args: dict[str, Any]) -> dict[str, Any]:
+    res = validate_request_action(args)
+    msg = (
+        "Dữ liệu hợp lệ, sẵn sàng xác nhận."
+        if res["valid"]
+        else f"Có {len(res['errors'])} lỗi cần sửa trước khi xác nhận."
+    )
+    return _text_result(msg, res)
+
+
+def _handle_build_form_config(args: dict[str, Any]) -> dict[str, Any]:
+    res = build_form_config(args)
+    if res["valid"]:
+        msg = "Cấu hình hợp lệ. Bạn có thể xác nhận tạo / cập nhật."
+    else:
+        msg = f"Có {len(res['errors'])} lỗi cần kiểm tra lại."
+    return _text_result(msg, res)
+
+
+def _handle_list_templates(_args: dict[str, Any]) -> dict[str, Any]:
+    templates = [
+        {"tool": "ilvg_ticket_queue", "uri": UI_URIS["ticket_queue"], "label": "Danh sách & chọn nhiều ticket SDP"},
+        {"tool": "ilvg_permission_preview", "uri": UI_URIS["permission_preview"], "label": "Xem trước & xác nhận phân quyền QTNS"},
+        {"tool": "ilvg_request_action_preview", "uri": UI_URIS["request_action"], "label": "Xử lý đơn ILVG & mở khóa công"},
+        {"tool": "ilvg_review_builder", "uri": UI_URIS["review_builder"], "label": "Kỳ đánh giá, Biểu mẫu & Pool KPI"},
+        {"tool": "ilvg_status_dashboard", "uri": UI_URIS["status_dashboard"], "label": "Báo cáo kết quả xử lý"},
+    ]
+    return _text_result(
+        f"Có {len(templates)} giao diện MCP App cho ILVG Agent.",
+        {"templates": templates, "mimeType": MCP_APPS_MIME_TYPE},
+    )
+
+
+TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, Any]]]] = [
+    (
+        {
+            "name": "ilvg_ticket_queue",
+            "title": "Danh sách ticket ILVG",
+            "description": (
+                "Hiển thị giao diện tương tác danh sách ticket ILVG đang mở từ SDP, tự động sắp xếp ticket gấp/quá hạn "
+                "lên đầu, lọc/tìm kiếm, mở link SDP và cho phép technician chọn nhiều ticket để xử lý hàng loạt."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Tiêu đề hiển thị trên thẻ."},
+                    "maxVisible": {"type": "integer", "default": 15, "description": "Số dòng tối đa hiển thị ban đầu."},
+                    "tickets": {
+                        "type": "array",
+                        "description": "Danh sách ticket ILVG lấy từ ME Bot BO / SDP.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "description": "ID dài của ticket trên SDP."},
+                                "code": {"type": "string", "description": "Mã ticket ngắn (vd 901241)."},
+                                "subject": {"type": "string"},
+                                "description": {"type": "string", "description": "Mô tả ngắn tối đa ~80 ký tự."},
+                                "status": {"type": "string"},
+                                "priority": {"type": "string"},
+                                "dueBy": {"type": "string"},
+                                "category": {"type": "string"},
+                                "isOverdue": {"type": "boolean"},
+                                "isMajorIncident": {"type": "boolean"},
+                                "requesterName": {"type": "string"},
+                                "technicianName": {"type": "string"},
+                            },
+                            "required": ["code", "subject", "status"],
+                        },
+                    },
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["ticket_queue"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_ticket_queue,
+    ),
+    (
+        {
+            "name": "ilvg_permission_preview",
+            "title": "Xem trước phân quyền QTNS",
+            "description": (
+                "Hiển thị bảng xem trước & xác nhận phân quyền QTNS UAT (một hoặc nhiều ticket), gồm kết quả thẩm định "
+                "phê duyệt, độ tin cậy, kế hoạch xử lý (số phút work log, gửi mail requester) và nút Xác nhận/Hủy."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["tickets"],
+                "properties": {
+                    "tickets": {
+                        "type": "array",
+                        "description": "Danh sách ticket phân quyền cần technician xem trước và xác nhận.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "ticketCode": {"type": "string"},
+                                "ticketId": {"type": "string"},
+                                "decision": {
+                                    "type": "string",
+                                    "enum": ["SE_GAN", "KHONG_CAN_CAP", "CAN_BO_SUNG", "CAN_BAN_XEM", "LOI"],
+                                },
+                                "worklogMinutes": {"type": "integer", "default": 10},
+                                "sendEmail": {"type": "boolean", "default": True},
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "employeeName": {"type": "string"},
+                                            "employeeId": {"type": "string"},
+                                            "email": {"type": "string"},
+                                            "title": {"type": "string"},
+                                            "company": {"type": "string"},
+                                            "roleName": {"type": "string"},
+                                            "roleId": {"type": ["integer", "string"]},
+                                            "orgName": {"type": "string"},
+                                            "orgId": {"type": "string"},
+                                            "approverName": {"type": "string"},
+                                            "approverLevel": {"type": "string"},
+                                            "approvalResult": {
+                                                "type": "string",
+                                                "enum": ["DAT", "DAT_MOT_PHAN", "KHONG_DAT"],
+                                            },
+                                            "confidence": {"type": "number"},
+                                            "reason": {"type": "string"},
+                                            "suggestedApprover": {"type": "string"},
+                                            "minLevel": {"type": "string"},
+                                            "plan": {"type": "array", "items": {"type": "string"}},
+                                            "notes": {"type": "array", "items": {"type": "string"}},
+                                            "isLowTrust": {"type": "boolean"},
+                                        },
+                                    },
+                                },
+                            },
+                            "required": ["ticketCode", "decision", "items"],
+                        },
+                    }
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["permission_preview"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_permission_preview,
+    ),
+    (
+        {
+            "name": "ilvg_request_action_preview",
+            "title": "Xử lý đơn ILVG / Mở khóa công",
+            "description": (
+                "Hiển thị giao diện xem trước & chỉnh sửa xác nhận cho thao tác hủy/cập nhật yêu cầu ILVG "
+                "(requestTypeId, processStatusId, YYYYMMDD, HHMMSS) hoặc mở khóa giải trình công. Tự động chặn các loại "
+                "đơn chỉ ghi note (1, 25) và loại cần xem thủ công (8, 9, 14–16, 20–24)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["mode", "requests"],
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["cap_nhat_yeu_cau", "mo_khoa_cong"],
+                    },
+                    "ticketCode": {"type": "string"},
+                    "ticketId": {"type": "string"},
+                    "summary": {"type": "string", "description": "Tóm tắt dạng: <hành động> · <đối tượng> · <lý do>"},
+                    "requests": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "requestId": {"type": "string"},
+                                "requestTypeId": {"type": ["integer", "string"]},
+                                "requestTypeName": {"type": "string"},
+                                "action": {"type": "string"},
+                                "currentStatus": {"type": "string"},
+                                "newProcessStatusId": {"type": ["integer", "string"]},
+                                "newStatusLabel": {"type": "string"},
+                                "startDate": {"type": "string"},
+                                "endDate": {"type": "string"},
+                                "startTime": {"type": "string"},
+                                "endTime": {"type": "string"},
+                                "warning": {"type": "string"},
+                            },
+                            "required": ["requestId"],
+                        },
+                    },
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["request_action"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_request_action_preview,
+    ),
+    (
+        {
+            "name": "ilvg_review_builder",
+            "title": "Quản lý kỳ, biểu mẫu & pool đánh giá",
+            "description": (
+                "Hiển thị giao diện tạo/sửa kỳ đánh giá, biểu mẫu đánh giá (tự động tính tổng tỷ trọng = 100%, không bắt "
+                "technician viết JSON) hoặc đổi người đánh giá trong pool KPI trên QTNS UAT."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["mode"],
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["create_phase", "create_form", "edit_phase", "edit_form", "switch_pool"],
+                    },
+                    "ticketCode": {"type": "string"},
+                    "ticketId": {"type": "string"},
+                    "prefill": {"type": "object", "description": "Dữ liệu đã đọc từ ticket/chat để điền sẵn."},
+                    "checkPhases": {"type": "array", "items": {"type": "object"}},
+                    "orgUnits": {"type": "array", "items": {"type": "object"}},
+                    "reviewStreams": {"type": "array", "items": {"type": "object"}},
+                    "warnings": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["review_builder"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_review_builder,
+    ),
+    (
+        {
+            "name": "ilvg_status_dashboard",
+            "title": "Báo cáo kết quả xử lý ILVG",
+            "description": (
+                "Hiển thị bảng tổng hợp kết quả xử lý một hoặc nhiều ticket ILVG/QTNS với bộ lọc trạng thái, "
+                "link mở nhanh SDP và tóm tắt nghiệp vụ dễ đọc."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["results"],
+                "properties": {
+                    "title": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "ticketCode": {"type": "string"},
+                                "ticketId": {"type": "string"},
+                                "requestId": {"type": "string"},
+                                "action": {"type": "string"},
+                                "status": {
+                                    "type": "string",
+                                    "enum": [
+                                        "DA_GAN",
+                                        "DA_HUY",
+                                        "DA_MO_KHOA",
+                                        "DA_GHI_NOTE",
+                                        "DA_CAP_NHAT",
+                                        "DA_TAO",
+                                        "KHONG_CAN_CAP",
+                                        "CAN_BAN_XEM",
+                                        "LOI",
+                                    ],
+                                },
+                                "detail": {"type": "string"},
+                                "notes": {"type": "string"},
+                            },
+                            "required": ["ticketCode", "status", "detail"],
+                        },
+                    },
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["status_dashboard"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_status_dashboard,
+    ),
+    # App-only helper tools (called from UI iframes via tools/call, hidden from LLM)
+    (
+        {
+            "name": "ilvg_validate_request_action",
+            "title": "Kiểm tra hợp lệ thao tác đơn ILVG",
+            "description": "App-only: Kiểm tra loại đơn bị chặn, trạng thái và định dạng YYYYMMDD/HHMMSS.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string"},
+                    "requests": {"type": "array", "items": {"type": "object"}},
+                },
+            },
+            "_meta": {"ui": {"visibility": ["app"]}},
+        },
+        _handle_validate_request_action,
+    ),
+    (
+        {
+            "name": "ilvg_build_form_config",
+            "title": "Kiểm tra & dựng cấu hình biểu mẫu QTNS",
+            "description": "App-only: Kiểm tra tổng tỷ trọng 100%, ngày hợp lệ và ghép formConfig JSON cho Tao bieu mau.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string"},
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "checkPhaseId": {"type": "string"},
+                    "phaseStartDate": {"type": "string"},
+                    "phaseEndDate": {"type": "string"},
+                    "formType": {"type": "string"},
+                    "reviewStreamCode": {"type": "string"},
+                    "year": {"type": ["integer", "string"]},
+                    "startDate": {"type": "string"},
+                    "endDate": {"type": "string"},
+                    "isQuarterly": {"type": "boolean"},
+                    "orgIds": {"type": ["array", "string"]},
+                    "status": {"type": "string"},
+                    "simpleConfigs": {"type": "array"},
+                    "groups": {"type": "array"},
+                    "poolId": {"type": "string"},
+                    "employeeId": {"type": "string"},
+                    "role": {"type": "string"},
+                    "newPersonId": {"type": "string"},
+                },
+            },
+            "_meta": {"ui": {"visibility": ["app"]}},
+        },
+        _handle_build_form_config,
+    ),
+    (
+        {
+            "name": "ilvg_list_templates",
+            "title": "Liệt kê giao diện MCP App",
+            "description": "App-only: Trả về danh sách các MCP App UI đang sẵn sàng trên server.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "_meta": {"ui": {"visibility": ["app"]}},
+        },
+        _handle_list_templates,
+    ),
+]
+
+
+TOOL_DEFS = [item[0] for item in TOOL_REGISTRY]
+TOOL_HANDLERS = {item[0]["name"]: item[1] for item in TOOL_REGISTRY}
+
+
+def get_ui_resources_metadata() -> list[dict[str, Any]]:
+    meta_ui = {
+        "csp": DEFAULT_CSP,
+        "prefersBorder": True,
+        "availableDisplayModes": ["inline", "fullscreen"],
+        "preferredDisplayMode": "inline",
+    }
+    return [
+        {
+            "uri": UI_URIS["ticket_queue"],
+            "name": "ilvg-ticket-queue",
+            "title": "Danh sách ticket ILVG",
+            "description": "Giao diện tương tác danh sách và chọn nhiều ticket SDP.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["permission_preview"],
+            "name": "ilvg-permission-preview",
+            "title": "Xem trước phân quyền QTNS",
+            "description": "Giao diện xem trước, kiểm tra độ tin cậy phê duyệt và xác nhận phân quyền QTNS UAT.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["request_action"],
+            "name": "ilvg-request-action",
+            "title": "Xử lý đơn ILVG / Mở khóa công",
+            "description": "Giao diện xem trước và xác nhận hủy/cập nhật yêu cầu ILVG hoặc mở khóa giải trình công.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["review_builder"],
+            "name": "ilvg-review-builder",
+            "title": "Quản lý đánh giá QTNS",
+            "description": "Giao diện tạo/sửa kỳ đánh giá, biểu mẫu (không cần viết JSON) và đổi người đánh giá pool.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["status_dashboard"],
+            "name": "ilvg-status-dashboard",
+            "title": "Báo cáo kết quả ILVG",
+            "description": "Bảng tổng hợp kết quả xử lý ticket ILVG và QTNS.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+    ]
+
+
+def serialize_tool_meta_json(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False)

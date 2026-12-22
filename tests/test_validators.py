@@ -1,0 +1,174 @@
+"""Unit tests for ILVG request validation and QTNS formConfig builder."""
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from mcp_core.validators import build_form_config, validate_request_action  # noqa: E402
+
+
+def test_validate_request_action_blocks_forbidden_types():
+    res = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "1001", "requestTypeId": 1, "action": "Hủy"},
+                {"requestId": "1002", "requestTypeId": 25, "action": "Hủy"},
+                {"requestId": "1003", "requestTypeId": 20, "action": "Hủy"},
+            ],
+        }
+    )
+    assert res["valid"] is False
+    assert len(res["errors"]) == 3
+    assert all(row["blocked"] for row in res["rows"])
+
+
+def test_validate_request_action_valid_and_unknown_type():
+    ok = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {
+                    "requestId": "19330129.1",
+                    "requestTypeId": 2,
+                    "action": "Hủy",
+                    "newProcessStatusId": 4,
+                    "startDate": "20261220",
+                    "endDate": "20261221",
+                    "startTime": "083000",
+                    "endTime": "173000",
+                }
+            ],
+        }
+    )
+    assert ok["valid"] is True
+    assert ok["errors"] == []
+
+    bad = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {
+                    "requestId": "19330410.1",
+                    "requestTypeId": "?",
+                    "action": "Cập nhật",
+                    "newProcessStatusId": "?",
+                    "startDate": "2026-12-20",
+                    "startTime": "999999",
+                }
+            ],
+        }
+    )
+    assert bad["valid"] is False
+    assert len(bad["errors"]) == 4
+
+
+def test_build_form_config_360_weight_nested_json_no_metric1():
+    res = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM 360 Q1/2027",
+            "checkPhaseId": "512",
+            "phaseStartDate": "2027-01-01",
+            "phaseEndDate": "2027-03-31",
+            "formType": "360NF",
+            "reviewStreamCode": "360NF_WEIGHT",
+            "startDate": "2027-01-01",
+            "endDate": "2027-03-31",
+            "orgIds": ["45002501"],
+            "groups": [
+                {
+                    "nameVi": "Năng lực",
+                    "nameEn": "",
+                    "groupWeight": "100",
+                    "configs": [{"weight": "N/A", "vi": "Không áp dụng", "en": "N/A"}],
+                    "targets": [
+                        {"nameVi": "A", "nameEn": "A", "weight": "33.33333333"},
+                        {"nameVi": "B", "nameEn": "B", "weight": "33.33333333"},
+                        {"nameVi": "C", "nameEn": "C", "weight": "33.33333333"},
+                    ],
+                }
+            ],
+        }
+    )
+    assert res["valid"] is True
+    assert any("Dùng chung nội dung Việt/Anh" in w for w in res["warnings"])
+    parsed = json.loads(res["formConfig"])
+    assert len(parsed) == 1
+    assert json.loads(parsed[0]["GroupName"]) == {"vi": "Năng lực", "en": "Năng lực"}
+    assert "Metric1" not in parsed[0]["Targets"][0]
+    assert parsed[0]["Targets"][0]["Weight"] == "33.33333333"
+
+
+def test_build_form_config_rejects_bad_weight_and_dates():
+    res = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "Sai",
+            "checkPhaseId": "512",
+            "formType": "NV",
+            "reviewStreamCode": "1NF",
+            "startDate": "2027-05-01",
+            "endDate": "2027-04-01",
+            "orgIds": ["45002501"],
+            "groups": [{"nameVi": "G1", "groupWeight": "70", "configs": []}],
+        }
+    )
+    assert res["valid"] is False
+    assert any("Ngày kết thúc" in e for e in res["errors"])
+    assert any("Tổng tỷ trọng" in e for e in res["errors"])
+
+
+def test_build_form_config_nv_includes_metric1_null():
+    res = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM NV",
+            "checkPhaseId": "10",
+            "formType": "NV",
+            "reviewStreamCode": "1NF",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "orgIds": "45002501",
+            "groups": [
+                {
+                    "nameVi": "Nhóm 1",
+                    "nameEn": "Group 1",
+                    "groupWeight": "100",
+                    "configs": [{"weight": "1", "vi": "Đạt", "en": "Pass"}],
+                    "children": [
+                        {
+                            "nameVi": "Con 1",
+                            "nameEn": "Child 1",
+                            "groupWeight": "100",
+                            "targets": [{"nameVi": "KPI 1", "nameEn": "KPI 1", "weight": "100"}],
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    assert res["valid"] is True
+    parsed = json.loads(res["formConfig"])
+    assert parsed[0]["FormConfigChild"][0]["Targets"][0]["Metric1"] is None
+
+
+def test_build_form_config_off_empty():
+    res = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM OFF",
+            "checkPhaseId": "10",
+            "formType": "OFF",
+            "reviewStreamCode": "0NF",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "orgIds": ["45002501"],
+        }
+    )
+    assert res["valid"] is True
+    assert res["formConfig"] == ""

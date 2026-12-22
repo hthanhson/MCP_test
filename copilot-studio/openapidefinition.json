@@ -1,0 +1,70 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "ILVG Custom UI MCP Server",
+    "description": "MCP Server cung cấp 5 giao diện tương tác MCP Apps (text/html;profile=mcp-app) cho ILVG Agent trong Microsoft Copilot và Copilot Studio preview chat. Dùng chuẩn Streamable HTTP (mcp-streamable-1.0).",
+    "version": "1.0.0"
+  },
+  "host": "YOUR-MCP-HOST.vercel.app",
+  "basePath": "/",
+  "schemes": [
+    "https"
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "securityDefinitions": {
+    "api_key": {
+      "type": "apiKey",
+      "in": "header",
+      "name": "X-API-Key"
+    }
+  },
+  "security": [
+    {
+      "api_key": []
+    }
+  ],
+  "paths": {
+    "/mcp": {
+      "post": {
+        "summary": "ILVG MCP Apps Streamable HTTP Endpoint",
+        "description": "Gọi các công cụ và đọc tài nguyên UI (ui://ilvg/*.html) qua chuẩn JSON-RPC 2.0 Streamable HTTP.",
+        "x-ms-agentic-protocol": "mcp-streamable-1.0",
+        "operationId": "InvokeMCP",
+        "parameters": [
+          {
+            "name": "Accept",
+            "in": "header",
+            "required": false,
+            "type": "string",
+            "default": "application/json, text/event-stream",
+            "x-ms-visibility": "internal"
+          },
+          {
+            "name": "Content-Type",
+            "in": "header",
+            "required": false,
+            "type": "string",
+            "default": "application/json",
+            "x-ms-visibility": "internal"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "202": {
+            "description": "Accepted (notification)"
+          },
+          "401": {
+            "description": "Missing or invalid X-API-Key"
+          }
+        }
+      }
+    }
+  }
+}

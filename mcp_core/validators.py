@@ -1,0 +1,506 @@
+"""Business validation and formConfig builder matching ILVG agent rules."""
+
+import json
+import re
+from datetime import datetime
+from typing import Any
+
+from .config import (
+    FORM_TYPES,
+    MANUAL_REVIEW_REQUEST_TYPES,
+    NOTE_ONLY_REQUEST_TYPES,
+    PROCESS_STATUS_LABELS,
+    REQUEST_TYPE_LABELS,
+    REVIEW_STREAMS,
+)
+
+DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_COMPACT_RE = re.compile(r"^\d{8}$")
+TIME_COMPACT_RE = re.compile(r"^\d{6}$")
+VALID_STREAM_CODES = {s["code"] for s in REVIEW_STREAMS}
+WEIGHT_TOLERANCE = 0.01
+
+
+def _is_valid_date_iso(value: str) -> bool:
+    if not DATE_ISO_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _is_valid_date_compact(value: str) -> bool:
+    if not DATE_COMPACT_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y%m%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _is_valid_time_compact(value: str) -> bool:
+    if not TIME_COMPACT_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, "%H%M%S")
+        return True
+    except ValueError:
+        return False
+
+
+def _parse_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace(",", ".")
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _weight_str(value: Any) -> str:
+    """Keep original numeric representation without unnecessary rounding."""
+    if value is None:
+        return "0"
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, int):
+        return str(value)
+    return format(value, "g") if abs(value) >= 1e12 else str(value)
+
+
+def _bilingual_json(vi: str, en: str, shared_labels: list[str], label: str) -> str:
+    vi_s = (vi or "").strip()
+    en_s = (en or "").strip()
+    if vi_s and not en_s:
+        en_s = vi_s
+        shared_labels.append(label)
+    elif en_s and not vi_s:
+        vi_s = en_s
+        shared_labels.append(label)
+    return json.dumps({"vi": vi_s, "en": en_s}, ensure_ascii=False, separators=(",", ":"))
+
+
+def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate ILVG request update/cancel or attendance unlock rows."""
+    mode = str(payload.get("mode") or "cap_nhat_yeu_cau").strip()
+    rows = payload.get("requests") or []
+    errors: list[str] = []
+    warnings: list[str] = []
+    normalized: list[dict[str, Any]] = []
+
+    if not isinstance(rows, list) or not rows:
+        return {
+            "valid": False,
+            "errors": ["Chưa có dòng yêu cầu nào để kiểm tra."],
+            "warnings": [],
+            "rows": [],
+        }
+
+    for idx, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            errors.append(f"Dòng {idx}: dữ liệu không hợp lệ.")
+            continue
+        req_id = str(row.get("requestId") or "").strip()
+        if not req_id:
+            errors.append(f"Dòng {idx}: thiếu mã yêu cầu.")
+
+        if mode == "mo_khoa_cong":
+            normalized.append(
+                {
+                    "requestId": req_id,
+                    "action": "Mở khóa công",
+                    "blocked": False,
+                }
+            )
+            continue
+
+        raw_type = row.get("requestTypeId")
+        if raw_type in (None, "", "?"):
+            errors.append(f"Dòng {idx} ({req_id or '?'}): chưa xác định loại yêu cầu (requestTypeId).")
+            type_id = None
+        else:
+            try:
+                type_id = int(str(raw_type).strip())
+            except ValueError:
+                errors.append(f"Dòng {idx} ({req_id}): loại yêu cầu '{raw_type}' không phải số.")
+                type_id = None
+
+        blocked = False
+        if type_id in NOTE_ONLY_REQUEST_TYPES:
+            blocked = True
+            label = REQUEST_TYPE_LABELS[type_id]
+            errors.append(
+                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — chỉ ghi note."
+            )
+        elif type_id in MANUAL_REVIEW_REQUEST_TYPES:
+            blocked = True
+            label = REQUEST_TYPE_LABELS[type_id]
+            errors.append(
+                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
+            )
+
+        action = str(row.get("action") or "Hủy").strip()
+        raw_status = row.get("newProcessStatusId")
+        status_id: int | None = None
+        if action.lower().startswith("h"):
+            status_id = 4 if raw_status in (None, "", "?") else None
+            if status_id is None:
+                try:
+                    status_id = int(str(raw_status).strip())
+                except ValueError:
+                    errors.append(f"Dòng {idx} ({req_id}): trạng thái '{raw_status}' không hợp lệ.")
+        else:
+            if raw_status in (None, "", "?"):
+                errors.append(f"Dòng {idx} ({req_id}): cần điền mã trạng thái mới / hiện tại (processStatusId).")
+            else:
+                try:
+                    status_id = int(str(raw_status).strip())
+                except ValueError:
+                    errors.append(f"Dòng {idx} ({req_id}): mã trạng thái '{raw_status}' không phải số.")
+
+        for field_key, label in (("startDate", "Ngày bắt đầu"), ("endDate", "Ngày kết thúc")):
+            val = str(row.get(field_key) or "").strip()
+            if val and not _is_valid_date_compact(val):
+                errors.append(f"Dòng {idx} ({req_id}): {label} '{val}' phải đúng định dạng YYYYMMDD.")
+        for field_key, label in (("startTime", "Giờ bắt đầu"), ("endTime", "Giờ kết thúc")):
+            val = str(row.get(field_key) or "").strip()
+            if val and not _is_valid_time_compact(val):
+                errors.append(f"Dòng {idx} ({req_id}): {label} '{val}' phải đúng định dạng HHMMSS.")
+
+        sd = str(row.get("startDate") or "").strip()
+        ed = str(row.get("endDate") or "").strip()
+        if sd and ed and _is_valid_date_compact(sd) and _is_valid_date_compact(ed) and ed < sd:
+            errors.append(f"Dòng {idx} ({req_id}): ngày kết thúc nhỏ hơn ngày bắt đầu.")
+
+        cur_status = str(row.get("currentStatus") or "").strip().lower()
+        if "đã phê duyệt" in cur_status or "cblđ đã duyệt" in cur_status:
+            warnings.append(
+                f"Dòng {idx} ({req_id}): đơn đã được CBLĐ phê duyệt — theo quy tắc chỉ ghi note HR xóa trên SAP, không hủy trực tiếp."
+            )
+
+        if type_id in (2, 3) and req_id and "." not in req_id:
+            warnings.append(
+                f"Dòng {idx} ({req_id}): loại {type_id} thường có phần sau dấu chấm (vd 7949117.1). Kiểm tra lại mã đầy đủ."
+            )
+
+        normalized.append(
+            {
+                "requestId": req_id,
+                "requestTypeId": type_id,
+                "requestTypeName": REQUEST_TYPE_LABELS.get(type_id, str(row.get("requestTypeName") or ""))
+                if type_id is not None
+                else "",
+                "action": action,
+                "newProcessStatusId": status_id,
+                "newStatusLabel": PROCESS_STATUS_LABELS.get(status_id, str(row.get("newStatusLabel") or ""))
+                if status_id is not None
+                else "",
+                "startDate": sd,
+                "endDate": ed,
+                "startTime": str(row.get("startTime") or "").strip(),
+                "endTime": str(row.get("endTime") or "").strip(),
+                "blocked": blocked,
+            }
+        )
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "rows": normalized,
+    }
+
+
+def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate review form / check phase payload and build exact QTNS formConfig JSON string."""
+    mode = str(payload.get("mode") or "create_form").strip()
+    errors: list[str] = []
+    warnings: list[str] = []
+    shared_labels: list[str] = []
+
+    if mode == "switch_pool":
+        pool_id = str(payload.get("poolId") or "").strip()
+        emp_id = str(payload.get("employeeId") or "").strip()
+        role = str(payload.get("role") or "").strip()
+        new_person = str(payload.get("newPersonId") or "").strip()
+        if not pool_id:
+            errors.append("Thiếu mã pool đánh giá.")
+        if not emp_id:
+            errors.append("Thiếu mã nhân viên được đánh giá.")
+        if role not in ("nguoi_danh_gia", "nguoi_phe_duyet", "nguoi_uy_quyen"):
+            errors.append("Vai trò cần đổi không hợp lệ.")
+        if role != "nguoi_uy_quyen" and not new_person:
+            errors.append("Thiếu mã nhân viên người đánh giá / phê duyệt mới.")
+        return {
+            "valid": len(errors) == 0,
+            "errors": errors,
+            "warnings": warnings,
+            "summaryLines": [
+                f"Pool: #{pool_id}" if pool_id else "",
+                f"Nhân viên: {emp_id}" if emp_id else "",
+                f"Vai trò: {role}",
+                f"Người mới: {new_person or '(Bỏ ủy quyền)'}",
+            ],
+            "formConfig": "",
+        }
+
+    name = str(payload.get("name") or "").strip()
+    start_date = str(payload.get("startDate") or "").strip()
+    end_date = str(payload.get("endDate") or "").strip()
+
+    if mode in ("create_phase", "create_form") and not name:
+        errors.append("Chưa nhập tên.")
+    if start_date and not _is_valid_date_iso(start_date):
+        errors.append("Ngày bắt đầu phải đúng định dạng yyyy-MM-dd.")
+    if end_date and not _is_valid_date_iso(end_date):
+        errors.append("Ngày kết thúc phải đúng định dạng yyyy-MM-dd.")
+    if mode in ("create_phase", "create_form"):
+        if not start_date:
+            errors.append("Thiếu ngày bắt đầu.")
+        if not end_date:
+            errors.append("Thiếu ngày kết thúc.")
+    if start_date and end_date and _is_valid_date_iso(start_date) and _is_valid_date_iso(end_date):
+        if end_date < start_date:
+            errors.append("Ngày kết thúc không được nhỏ hơn ngày bắt đầu.")
+
+    if mode in ("create_phase", "edit_phase", "edit_form"):
+        summary_lines = [line for line in [
+            f"Tên: {name}" if name else "",
+            f"Thời gian: {start_date or '-'} → {end_date or '-'}",
+        ] if line]
+        if mode == "create_phase":
+            org_ids = payload.get("orgIds") or []
+            if isinstance(org_ids, str):
+                org_ids = [o.strip() for o in org_ids.split(",") if o.strip()]
+            if not org_ids:
+                errors.append("Chưa chọn đơn vị áp dụng.")
+            summary_lines.append(f"Theo quý: {'Có' if payload.get('isQuarterly') else 'Không'}")
+            summary_lines.append(f"Đơn vị: {', '.join(str(o) for o in org_ids)}")
+        if mode in ("edit_phase", "edit_form") and str(payload.get("status") or "") == "tat":
+            warnings.append("QTNS không có API xóa: thao tác sẽ TẮT đối tượng thay vì xóa.")
+        return {
+            "valid": len(errors) == 0,
+            "errors": errors,
+            "warnings": warnings,
+            "summaryLines": summary_lines,
+            "formConfig": "",
+        }
+
+    # create_form validation & formConfig build
+    check_phase_id = str(payload.get("checkPhaseId") or "").strip()
+    form_type = str(payload.get("formType") or "").strip()
+    stream_code = str(payload.get("reviewStreamCode") or "").strip()
+    org_ids = payload.get("orgIds") or []
+    if isinstance(org_ids, str):
+        org_ids = [o.strip() for o in org_ids.split(",") if o.strip()]
+
+    if not check_phase_id:
+        errors.append("Chưa chọn kỳ đánh giá.")
+    if form_type not in FORM_TYPES:
+        errors.append(f"Loại biểu mẫu phải là một trong: {', '.join(FORM_TYPES)}.")
+    if stream_code not in VALID_STREAM_CODES:
+        errors.append(f"Luồng đánh giá phải là một trong: {', '.join(sorted(VALID_STREAM_CODES))}.")
+    if not org_ids:
+        errors.append("Chưa chọn đơn vị áp dụng.")
+
+    # Phase cross-checks if phase info provided
+    phase_start = str(payload.get("phaseStartDate") or "").strip()
+    phase_end = str(payload.get("phaseEndDate") or "").strip()
+    if phase_start and start_date and _is_valid_date_iso(phase_start) and _is_valid_date_iso(start_date):
+        if start_date < phase_start:
+            warnings.append(f"Thời gian biểu mẫu vượt thời gian kỳ ({phase_start} → {phase_end}).")
+    if phase_end and end_date and _is_valid_date_iso(phase_end) and _is_valid_date_iso(end_date):
+        if end_date > phase_end and not any("vượt thời gian kỳ" in w for w in warnings):
+            warnings.append(f"Thời gian biểu mẫu vượt thời gian kỳ ({phase_start} → {phase_end}).")
+
+    form_config_str = ""
+    summary_lines: list[str] = []
+
+    if form_type == "OFF":
+        summary_lines.append("Cấu hình: Không cần")
+    elif form_type == "360NF" and stream_code == "360NF":
+        configs_in = payload.get("simpleConfigs") or []
+        if not configs_in:
+            errors.append("Chưa nhập thang điểm cho biểu mẫu 360NF.")
+        configs = []
+        weights_labels = []
+        for idx, c in enumerate(configs_in):
+            w = str(c.get("weight") or "").strip()
+            if not w:
+                errors.append(f"Dòng thang điểm {idx + 1}: thiếu giá trị Điểm.")
+            desc = _bilingual_json(c.get("vi", ""), c.get("en", ""), shared_labels, f"Thang điểm {w or idx + 1}")
+            configs.append({"Weight": w, "Description": desc})
+            weights_labels.append(w)
+        arr = [
+            {
+                "GroupName": json.dumps({"vi": "", "en": ""}, ensure_ascii=False, separators=(",", ":")),
+                "IsHrEditable": False,
+                "IsShowTargetWeight": False,
+                "GroupWeight": 0,
+                "GroupOrder": 0,
+                "CaculateType": "SO",
+                "Configs": configs,
+                "FormConfigChild": None,
+                "Targets": None,
+            }
+        ]
+        form_config_str = json.dumps(arr, ensure_ascii=False, separators=(",", ":"))
+        summary_lines.append(f"{len(configs)} mức thang điểm ({', '.join(weights_labels)})")
+    elif form_type in ("NV", "LD") or (form_type == "360NF" and stream_code == "360NF_WEIGHT"):
+        groups_in = payload.get("groups") or []
+        if not groups_in:
+            errors.append("Chưa có đầu mục lớn nào.")
+        is_360_weight = form_type == "360NF" and stream_code == "360NF_WEIGHT"
+        total_group_weight = 0.0
+        result_groups = []
+
+        for g_idx, g in enumerate(groups_in):
+            g_name_vi = str(g.get("nameVi") or "").strip()
+            g_name_en = str(g.get("nameEn") or "").strip()
+            g_label = g_name_vi or g_name_en or f"Đầu mục {g_idx + 1}"
+            gw_num = _parse_float(g.get("groupWeight"))
+            if gw_num is None:
+                errors.append(f"Đầu mục '{g_label}': tỷ trọng không hợp lệ.")
+                gw_num = 0.0
+            total_group_weight += gw_num
+
+            configs = []
+            scale_weights = []
+            for c_idx, c in enumerate(g.get("configs") or []):
+                w = str(c.get("weight") or "").strip()
+                if not w:
+                    errors.append(f"Đầu mục '{g_label}', thang điểm {c_idx + 1}: thiếu Điểm.")
+                desc = _bilingual_json(
+                    c.get("vi", ""),
+                    c.get("en", ""),
+                    shared_labels,
+                    f"{g_label} - Điểm {w or c_idx + 1}",
+                )
+                configs.append({"Weight": w, "Description": desc})
+                scale_weights.append(w)
+
+            group_obj: dict[str, Any] = {
+                "GroupName": _bilingual_json(g_name_vi, g_name_en, shared_labels, g_label),
+                "IsHrEditable": bool(g.get("isHrEditable", False)),
+                "IsShowTargetWeight": bool(g.get("isShowTargetWeight", False)),
+                "GroupWeight": _weight_str(g.get("groupWeight")),
+                "GroupOrder": g_idx,
+                "CaculateType": "SO",
+                "Configs": configs,
+            }
+
+            if is_360_weight:
+                targets_in = g.get("targets") or []
+                if not targets_in:
+                    warnings.append(f"Đầu mục {g_label} chưa có tiêu chí.")
+                    group_obj["FormConfigChild"] = None
+                    group_obj["Targets"] = None
+                    summary_lines.append(
+                        f"{g_label} ({_weight_str(g.get('groupWeight'))}%): {len(configs)} mức thang điểm ({', '.join(scale_weights)}) · 0 tiêu chí"
+                    )
+                else:
+                    t_sum = 0.0
+                    targets_out = []
+                    for t_idx, t in enumerate(targets_in):
+                        tw = _parse_float(t.get("weight"))
+                        if tw is None:
+                            errors.append(f"Đầu mục '{g_label}', tiêu chí {t_idx + 1}: trọng số không hợp lệ.")
+                            tw = 0.0
+                        t_sum += tw
+                        targets_out.append(
+                            {
+                                "TargetName": _bilingual_json(
+                                    t.get("nameVi", ""),
+                                    t.get("nameEn", ""),
+                                    shared_labels,
+                                    f"{g_label} - Tiêu chí {t_idx + 1}",
+                                ),
+                                "Weight": _weight_str(t.get("weight")),
+                                "TargetValue": "",
+                                "Target": "",
+                                "Order": t_idx,
+                            }
+                        )
+                    if abs(t_sum - 100.0) >= WEIGHT_TOLERANCE:
+                        errors.append(
+                            f"Đầu mục '{g_label}': tổng trọng số tiêu chí là {t_sum:g}% (cần bằng 100%, đã đọc {len(targets_in)} tiêu chí)."
+                        )
+                    group_obj["FormConfigChild"] = None
+                    group_obj["Targets"] = targets_out
+                    summary_lines.append(
+                        f"{g_label} ({_weight_str(g.get('groupWeight'))}%): {len(configs)} mức thang điểm ({', '.join(scale_weights)}) · {len(targets_in)} tiêu chí, tổng trọng số {t_sum:g}%"
+                    )
+            else:
+                children_in = g.get("children") or []
+                children_out = []
+                for ch_idx, ch in enumerate(children_in):
+                    ch_label = str(ch.get("nameVi") or ch.get("nameEn") or f"Mục nhỏ {ch_idx + 1}").strip()
+                    t_out = []
+                    for t_idx, t in enumerate(ch.get("targets") or []):
+                        t_out.append(
+                            {
+                                "TargetName": _bilingual_json(
+                                    t.get("nameVi", ""),
+                                    t.get("nameEn", ""),
+                                    shared_labels,
+                                    f"{ch_label} - Tiêu chí {t_idx + 1}",
+                                ),
+                                "Weight": _weight_str(t.get("weight")),
+                                "TargetValue": "",
+                                "Target": "",
+                                "Order": t_idx,
+                                "Metric1": None,
+                            }
+                        )
+                    children_out.append(
+                        {
+                            "GroupName": _bilingual_json(
+                                ch.get("nameVi", ""),
+                                ch.get("nameEn", ""),
+                                shared_labels,
+                                ch_label,
+                            ),
+                            "GroupWeight": _weight_str(ch.get("groupWeight")),
+                            "GroupOrder": ch_idx,
+                            "CaculateType": None,
+                            "Configs": None,
+                            "IsTargetWeightEditable": bool(ch.get("isTargetWeightEditable", False)),
+                            "BonusPoint": 0,
+                            "Targets": t_out,
+                        }
+                    )
+                group_obj["FormConfigChild"] = children_out or None
+                group_obj["IsTargetWeightEditable"] = False
+                group_obj["BonusPoint"] = 0
+                group_obj["Targets"] = None
+                summary_lines.append(
+                    f"{g_label} ({_weight_str(g.get('groupWeight'))}%): {len(configs)} mức thang điểm ({', '.join(scale_weights)})"
+                    + (f" · {len(children_out)} đầu mục nhỏ" if children_out else "")
+                )
+
+            result_groups.append(group_obj)
+
+        if groups_in and abs(total_group_weight - 100.0) >= WEIGHT_TOLERANCE:
+            errors.append(
+                f"Tổng tỷ trọng các đầu mục lớn là {total_group_weight:g}% (cần bằng 100%)."
+            )
+
+        if not errors:
+            form_config_str = json.dumps(result_groups, ensure_ascii=False, separators=(",", ":"))
+
+    if shared_labels:
+        warnings.append(f"Dùng chung nội dung Việt/Anh cho: {', '.join(shared_labels[:12])}" + ("..." if len(shared_labels) > 12 else ""))
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "summaryLines": summary_lines,
+        "formConfig": form_config_str if not errors else "",
+    }

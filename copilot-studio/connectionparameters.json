@@ -1,0 +1,15 @@
+{
+  "api_key": {
+    "type": "securestring",
+    "uiDefinition": {
+      "displayName": "API Key",
+      "description": "Giá trị biến môi trường MCP_API_KEY cấu hình trên MCP Server",
+      "tooltip": "Nhập X-API-Key của ILVG Custom UI MCP Server",
+      "constraints": {
+        "tabIndex": 2,
+        "clearText": false,
+        "required": "true"
+      }
+    }
+  }
+}
