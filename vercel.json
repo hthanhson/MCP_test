@@ -5,7 +5,6 @@
     { "source": "/mcp", "destination": "/api/mcp?__route=/mcp" },
     { "source": "/health", "destination": "/api/mcp?__route=/health" },
     { "source": "/preview", "destination": "/api/mcp?__route=/preview" },
-    { "source": "/mock-args", "destination": "/api/mcp?__route=/mock-args" },
     { "source": "/", "destination": "/api/mcp?__route=/" }
   ]
 }

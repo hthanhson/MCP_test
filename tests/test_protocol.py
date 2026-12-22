@@ -119,6 +119,16 @@ def test_tool_calls_end_to_end():
     _, r3, _ = _rpc("tools/call", {"name": "ilvg_list_templates", "arguments": {}})
     assert len(r3["result"]["structuredContent"]["templates"]) == 5
 
+    # Missing arguments must return empty lists (never mock data)
+    for tool_name, field in [
+        ("ilvg_ticket_queue", "tickets"),
+        ("ilvg_permission_preview", "tickets"),
+        ("ilvg_request_action_preview", "requests"),
+        ("ilvg_status_dashboard", "results"),
+    ]:
+        _, empty_resp, _ = _rpc("tools/call", {"name": tool_name, "arguments": {}})
+        assert empty_resp["result"]["structuredContent"][field] == []
+
 
 def test_live_http_server_and_api_key_auth():
     os.environ["MCP_API_KEY"] = "secret-test-key"
@@ -133,10 +143,16 @@ def test_live_http_server_and_api_key_auth():
             data = json.loads(resp.read().decode("utf-8"))
             assert data["uiResourcesCount"] == 5
 
-        # /preview returns mock host HTML
+        # /preview returns host test console HTML (no mock-args endpoint)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/preview") as resp:
             assert resp.status == 200
-            assert "Mock Copilot Studio Host" in resp.read().decode("utf-8")
+            assert "Host Test Console" in resp.read().decode("utf-8")
+
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/mock-args")
+            raise AssertionError("Expected 404")
+        except urllib.error.HTTPError as err:
+            assert err.code == 404
 
         # GET /mcp returns 405
         try:

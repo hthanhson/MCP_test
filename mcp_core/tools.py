@@ -11,7 +11,6 @@ from .config import (
     SDP_REQUEST_URL_TEMPLATE,
     UI_URIS,
 )
-from .mock_data import MOCK_BY_TOOL
 from .validators import build_form_config, validate_request_action
 
 
@@ -26,7 +25,7 @@ def _text_result(text: str, structured: dict[str, Any], is_error: bool = False) 
 def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
     tickets = args.get("tickets")
     if not isinstance(tickets, list):
-        tickets = MOCK_BY_TOOL["ilvg_ticket_queue"]["tickets"]
+        tickets = []
     max_visible = int(args.get("maxVisible") or 15)
     title = str(args.get("title") or "Danh sách ticket ILVG đang mở").strip()
 
@@ -71,8 +70,8 @@ def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
 
 def _handle_permission_preview(args: dict[str, Any]) -> dict[str, Any]:
     tickets = args.get("tickets")
-    if not isinstance(tickets, list) or not tickets:
-        tickets = MOCK_BY_TOOL["ilvg_permission_preview"]["tickets"]
+    if not isinstance(tickets, list):
+        tickets = []
 
     label_map = {
         "SE_GAN": "Sẽ gán",
@@ -103,7 +102,7 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
     summary = str(args.get("summary") or "").strip()
     requests = args.get("requests")
     if not isinstance(requests, list):
-        requests = MOCK_BY_TOOL["ilvg_request_action_preview"]["requests"]
+        requests = []
 
     validation = validate_request_action({"mode": mode, "requests": requests})
     action_title = "Mở khóa giải trình công ILVG" if mode == "mo_khoa_cong" else "Cập nhật / Hủy yêu cầu ILVG"
@@ -173,7 +172,7 @@ def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
     summary = str(args.get("summary") or "").strip()
     results = args.get("results")
     if not isinstance(results, list):
-        results = MOCK_BY_TOOL["ilvg_status_dashboard"]["results"]
+        results = []
 
     ok_statuses = {"DA_GAN", "DA_HUY", "DA_MO_KHOA", "DA_CAP_NHAT", "DA_TAO", "KHONG_CAN_CAP"}
     ok_count = sum(1 for r in results if str(r.get("status") or "") in ok_statuses)

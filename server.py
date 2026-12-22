@@ -19,7 +19,6 @@ from mcp_core.config import (  # noqa: E402
     SERVER_VERSION,
     get_allowed_origins,
 )
-from mcp_core.mock_data import MOCK_BY_TOOL  # noqa: E402
 from mcp_core.protocol import dispatch_payload, is_authorized  # noqa: E402
 from mcp_core.tools import TOOL_DEFS, get_ui_resources_metadata  # noqa: E402
 from ui.preview_host import render_preview_host  # noqa: E402
@@ -101,11 +100,6 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
                     "uiResourcesCount": len(get_ui_resources_metadata()),
                 },
             )
-            return
-
-        if path == "/mock-args":
-            tool = (qs.get("tool") or [""])[0]
-            _send_json(self, 200, MOCK_BY_TOOL.get(tool, {}))
             return
 
         if path in ("/", "/preview"):
@@ -214,7 +208,7 @@ def main() -> None:
     httpd = create_server(args.host, args.port)
     print(f"ILVG MCP App Server listening on http://{args.host}:{args.port}")
     print(f"  MCP endpoint : http://{args.host}:{args.port}/mcp")
-    print(f"  Mock Host UI : http://{args.host}:{args.port}/preview")
+    print(f"  Host Console : http://{args.host}:{args.port}/preview")
     print(f"  Health check : http://{args.host}:{args.port}/health")
     try:
         httpd.serve_forever()
