@@ -47,7 +47,10 @@ def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
     shown = active[:max_visible]
     remaining = max(0, total - len(shown))
 
+    system_error = str(args.get("systemError") or "").strip()
     lines = [f"{title}: {total} ticket đang mở ({overdue_count} gấp/quá hạn)."]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
     for t in shown[:5]:
         code = t.get("code") or t.get("id") or "?"
         subj = str(t.get("subject") or "")[:60]
@@ -63,6 +66,7 @@ def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
         "overdueCount": overdue_count,
         "remainingCount": remaining,
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "systemError": system_error,
         "tickets": active,
     }
     return _text_result("\n".join(lines), structured)
@@ -72,6 +76,7 @@ def _handle_permission_preview(args: dict[str, Any]) -> dict[str, Any]:
     tickets = args.get("tickets")
     if not isinstance(tickets, list):
         tickets = []
+    system_error = str(args.get("systemError") or "").strip()
 
     label_map = {
         "SE_GAN": "Sẽ gán",
@@ -81,15 +86,19 @@ def _handle_permission_preview(args: dict[str, Any]) -> dict[str, Any]:
         "LOI": "Lỗi",
     }
     lines = ["Bản xem trước phân quyền QTNS UAT:"]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
     for tk in tickets:
         code = tk.get("ticketCode") or "?"
         dec = label_map.get(str(tk.get("decision") or ""), str(tk.get("decision") or ""))
         count = len(tk.get("items") or [])
         lines.append(f"- Ticket #{code}: {dec} ({count} mục)")
-    lines.append("Vui lòng kiểm tra và xác nhận trên thẻ UI trước khi thực hiện.")
+    if tickets:
+        lines.append("Vui lòng kiểm tra và xác nhận trên thẻ UI trước khi thực hiện.")
 
     structured = {
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "systemError": system_error,
         "tickets": tickets,
     }
     return _text_result("\n".join(lines), structured)
@@ -100,6 +109,7 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
     ticket_code = str(args.get("ticketCode") or "").strip()
     ticket_id = str(args.get("ticketId") or "").strip()
     summary = str(args.get("summary") or "").strip()
+    system_error = str(args.get("systemError") or "").strip()
     requests = args.get("requests")
     if not isinstance(requests, list):
         requests = []
@@ -107,6 +117,8 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
     validation = validate_request_action({"mode": mode, "requests": requests})
     action_title = "Mở khóa giải trình công ILVG" if mode == "mo_khoa_cong" else "Cập nhật / Hủy yêu cầu ILVG"
     lines = [f"{action_title}" + (f" - Ticket #{ticket_code}" if ticket_code else "")]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
     if summary:
         lines.append(f"Yêu cầu: {summary}")
     lines.append(f"Số đơn: {len(requests)}. Trạng thái kiểm tra: {'Hợp lệ' if validation['valid'] else 'Cần bổ sung/kiểm tra'}.")
@@ -119,6 +131,7 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
         "ticketId": ticket_id,
         "summary": summary,
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "systemError": system_error,
         "requests": requests,
         "requestTypeLabels": {str(k): v for k, v in REQUEST_TYPE_LABELS.items()},
         "validation": validation,
@@ -130,6 +143,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
     mode = str(args.get("mode") or "create_form").strip()
     ticket_code = str(args.get("ticketCode") or "").strip()
     ticket_id = str(args.get("ticketId") or "").strip()
+    system_error = str(args.get("systemError") or "").strip()
     prefill = args.get("prefill") if isinstance(args.get("prefill"), dict) else {}
     check_phases = args.get("checkPhases") if isinstance(args.get("checkPhases"), list) else []
     org_units = args.get("orgUnits") if isinstance(args.get("orgUnits"), list) else []
@@ -149,6 +163,8 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
     }
     title = mode_labels.get(mode, "Quản lý đánh giá QTNS")
     lines = [title + (f" - Ticket #{ticket_code}" if ticket_code else "")]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
     if prefill.get("name"):
         lines.append(f"Đối tượng: {prefill['name']}")
     lines.append("Mở biểu mẫu tương tác để kiểm tra, chỉnh sửa và xác nhận trước khi thực hiện.")
@@ -158,6 +174,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
         "ticketCode": ticket_code,
         "ticketId": ticket_id,
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "systemError": system_error,
         "prefill": prefill,
         "checkPhases": check_phases,
         "orgUnits": org_units,
@@ -170,6 +187,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
 def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
     title = str(args.get("title") or "Kết quả xử lý ILVG").strip()
     summary = str(args.get("summary") or "").strip()
+    system_error = str(args.get("systemError") or "").strip()
     results = args.get("results")
     if not isinstance(results, list):
         results = []
@@ -181,6 +199,8 @@ def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
     err_count = sum(1 for r in results if str(r.get("status") or "") == "LOI")
 
     lines = [f"{title}: {ok_count} thành công, {note_count} đã ghi note, {review_count} cần bạn xem, {err_count} lỗi."]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
     if summary:
         lines.append(summary)
 
@@ -188,6 +208,7 @@ def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
         "title": title,
         "summary": summary,
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "systemError": system_error,
         "counts": {
             "total": len(results),
             "success": ok_count,
@@ -247,6 +268,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "properties": {
                     "title": {"type": "string", "description": "Tiêu đề hiển thị trên thẻ."},
                     "maxVisible": {"type": "integer", "default": 15, "description": "Số dòng tối đa hiển thị ban đầu."},
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd 401/CSRF/lỗi kết nối). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "tickets": {
                         "type": "array",
                         "description": "Danh sách ticket ILVG lấy từ ME Bot BO / SDP.",
@@ -292,6 +314,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "type": "object",
                 "required": ["tickets"],
                 "properties": {
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "tickets": {
                         "type": "array",
                         "description": "Danh sách ticket phân quyền cần technician xem trước và xác nhận.",
@@ -371,6 +394,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "ticketCode": {"type": "string"},
                     "ticketId": {"type": "string"},
                     "summary": {"type": "string", "description": "Tóm tắt dạng: <hành động> · <đối tượng> · <lý do>"},
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "requests": {
                         "type": "array",
                         "items": {
@@ -426,6 +450,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "orgUnits": {"type": "array", "items": {"type": "object"}},
                     "reviewStreams": {"type": "array", "items": {"type": "object"}},
                     "warnings": {"type": "array", "items": {"type": "string"}},
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                 },
             },
             "_meta": {
@@ -451,6 +476,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "properties": {
                     "title": {"type": "string"},
                     "summary": {"type": "string"},
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "results": {
                         "type": "array",
                         "items": {

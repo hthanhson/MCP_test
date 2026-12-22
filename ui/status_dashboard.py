@@ -56,7 +56,7 @@ _BODY = """
 
 _JS = """
 (function () {
-  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, showToast } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, showToast, setErrors } = window.ILVGMcpApp;
   const STATUS_META = {
     DA_GAN: { label: "Đã gán", cls: "badge-ok", group: "ok" },
     DA_HUY: { label: "Đã hủy", cls: "badge-ok", group: "ok" },
@@ -68,11 +68,17 @@ _JS = """
     CAN_BAN_XEM: { label: "Cần bạn xem", cls: "badge-warn", group: "review" },
     LOI: { label: "Lỗi", cls: "badge-err", group: "err" },
   };
-  let state = { title: "Kết quả xử lý ILVG", summary: "", sdpBaseUrl: "", results: [], filter: "all" };
+  let state = { title: "Kết quả xử lý ILVG", summary: "", sdpBaseUrl: "", systemError: "", results: [], filter: "all" };
 
   function render() {
     document.getElementById("sd-title").textContent = state.title;
     document.getElementById("sd-sub").textContent = state.summary || `Tổng ${state.results.length} mục đã xử lý`;
+    const iconErrs = [];
+    if (state.systemError) iconErrs.push(state.systemError);
+    state.results.forEach((r) => {
+      if (r.status === "LOI") iconErrs.push(`#${r.ticketCode || "?"}: ${r.detail || "Lỗi xử lý."}`);
+    });
+    setErrors(iconErrs);
 
     const c = { ok: 0, note: 0, review: 0, err: 0 };
     state.results.forEach((r) => {
@@ -92,7 +98,10 @@ _JS = """
     });
     const tbody = document.getElementById("sd-tbody");
     if (!list.length) {
-      tbody.innerHTML = `<tr><td colspan="4" class="empty">Không có dòng nào ở nhóm trạng thái này.</td></tr>`;
+      const msg = state.systemError
+        ? "Không có kết quả hiển thị. Rê chuột vào biểu tượng cảnh báo góc trên phải để xem chi tiết lỗi."
+        : "Không có dòng nào ở nhóm trạng thái này.";
+      tbody.innerHTML = `<tr><td colspan="4" class="empty">${msg}</td></tr>`;
       return;
     }
     tbody.innerHTML = list.map((r) => {
@@ -150,8 +159,8 @@ _JS = """
   window.ILVGMcpApp.init({
     appName: "ilvg-status-dashboard",
     onContextChange: updateHostInfo,
-    onToolInput: (args) => { if (args && Array.isArray(args.results)) { Object.assign(state, args); render(); } },
-    onToolResult: (data) => { if (data && typeof data === "object") { Object.assign(state, data); render(); } },
+    onToolInput: (args) => { if (args && typeof args === "object") { Object.assign(state, args); if (args.systemError !== undefined) state.systemError = String(args.systemError || ""); render(); } },
+    onToolResult: (data) => { if (data && typeof data === "object") { Object.assign(state, data); if (data.systemError !== undefined) state.systemError = String(data.systemError || ""); render(); } },
   });
 })();
 """

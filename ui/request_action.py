@@ -42,13 +42,14 @@ _BODY = """
 
 _JS = """
 (function () {
-  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
   let state = {
     mode: "cap_nhat_yeu_cau",
     ticketCode: "",
     ticketId: "",
     summary: "",
     sdpBaseUrl: "",
+    systemError: "",
     requests: [],
     requestTypeLabels: {},
     validation: { valid: false, errors: [], warnings: [] },
@@ -59,19 +60,23 @@ _JS = """
     const parts = [];
     const errs = (state.validation && state.validation.errors) || [];
     const warns = (state.validation && state.validation.warnings) || [];
+    const allErrs = [];
+    if (state.systemError) allErrs.push(state.systemError);
+    errs.forEach((e) => allErrs.push(e));
+    setErrors(allErrs);
     if (errs.length) {
       parts.push(`<div class="banner banner-err"><strong>Chưa thể xác nhận:</strong>${errs.map((e) => `<div>• ${esc(e)}</div>`).join("")}</div>`);
     }
     if (warns.length) {
       parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${warns.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
-    if (!errs.length && state.requests.length) {
+    if (!errs.length && !state.systemError && state.requests.length) {
       parts.push(`<div class="banner banner-ok">Đã kiểm tra: tất cả dòng hợp lệ, sẵn sàng để bạn xác nhận.</div>`);
     }
     box.innerHTML = parts.join("");
-    document.getElementById("ra-confirm").disabled = errs.length > 0 || state.requests.length === 0;
-    document.getElementById("ra-hint").textContent = errs.length
-      ? `${errs.length} lỗi cần bổ sung/kiểm tra`
+    document.getElementById("ra-confirm").disabled = Boolean(state.systemError) || errs.length > 0 || state.requests.length === 0;
+    document.getElementById("ra-hint").textContent = allErrs.length
+      ? `${allErrs.length} lỗi — rê chuột vào icon cảnh báo góc trên phải để xem`
       : `${state.requests.length} dòng hợp lệ`;
   }
 
@@ -205,6 +210,7 @@ _JS = """
     if (data.ticketId !== undefined) state.ticketId = data.ticketId;
     if (data.summary !== undefined) state.summary = data.summary;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
+    if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     if (Array.isArray(data.requests)) state.requests = data.requests.map((r) => Object.assign({}, r));
     if (data.requestTypeLabels) state.requestTypeLabels = data.requestTypeLabels;
     if (data.validation) state.validation = data.validation;
@@ -239,7 +245,7 @@ _JS = """
 
   window.ILVGMcpApp.init({
     appName: "ilvg-request-action",
-    onToolInput: (args) => { if (args && Array.isArray(args.requests)) applyData(args); },
+    onToolInput: (args) => { if (args && typeof args === "object") applyData(args); },
     onToolResult: (data) => applyData(data),
   });
 })();

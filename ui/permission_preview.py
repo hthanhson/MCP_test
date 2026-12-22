@@ -47,7 +47,7 @@ _BODY = """
 
 _JS = """
 (function () {
-  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, setErrors } = window.ILVGMcpApp;
   const DECISION_META = {
     SE_GAN: { label: "Sẽ gán", cls: "badge-ok" },
     KHONG_CAN_CAP: { label: "Không cần cấp", cls: "badge-info" },
@@ -61,12 +61,25 @@ _JS = """
     KHONG_DAT: { label: "Không đạt", cls: "badge-err" },
   };
 
-  let state = { tickets: [], sdpBaseUrl: "", included: new Set(), worklogs: {}, sendEmails: {} };
+  let state = { tickets: [], sdpBaseUrl: "", systemError: "", included: new Set(), worklogs: {}, sendEmails: {} };
+
+  function syncErrorIcon() {
+    const errs = [];
+    if (state.systemError) errs.push(state.systemError);
+    state.tickets.forEach((tk) => {
+      if (tk.decision === "LOI") {
+        const firstReason = (Array.isArray(tk.items) && tk.items[0] && tk.items[0].reason) || "Có lỗi xử lý.";
+        errs.push(`Ticket #${tk.ticketCode || "?"}: ${firstReason}`);
+      }
+    });
+    setErrors(errs);
+  }
 
   function render() {
+    syncErrorIcon();
     const wrap = document.getElementById("pp-cards");
     if (!state.tickets.length) {
-      wrap.innerHTML = `<div class="empty">Chưa có ticket phân quyền nào để xem trước.</div>`;
+      wrap.innerHTML = `<div class="empty">${state.systemError ? "Không tải được dữ liệu phân quyền. Rê chuột vào biểu tượng cảnh báo góc trên phải để xem chi tiết lỗi." : "Chưa có ticket phân quyền nào để xem trước."}</div>`;
       document.getElementById("pp-confirm").disabled = true;
       document.getElementById("pp-summary").textContent = "0 ticket được chọn";
       return;
@@ -187,20 +200,23 @@ _JS = """
   }
 
   function applyData(data) {
-    if (!data || !Array.isArray(data.tickets)) return;
-    state.tickets = data.tickets;
-    state.sdpBaseUrl = data.sdpBaseUrl || "";
-    state.included = new Set();
-    state.worklogs = {};
-    state.sendEmails = {};
-    data.tickets.forEach((tk) => {
-      const code = String(tk.ticketCode || "");
-      if (tk.decision === "SE_GAN" || tk.decision === "KHONG_CAN_CAP" || tk.decision === "CAN_BO_SUNG") {
-        state.included.add(code);
-      }
-      state.worklogs[code] = tk.worklogMinutes ?? (tk.decision === "CAN_BO_SUNG" ? 0 : 10);
-      state.sendEmails[code] = tk.sendEmail !== false;
-    });
+    if (!data || typeof data !== "object") return;
+    if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
+    if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
+    if (Array.isArray(data.tickets)) {
+      state.tickets = data.tickets;
+      state.included = new Set();
+      state.worklogs = {};
+      state.sendEmails = {};
+      data.tickets.forEach((tk) => {
+        const code = String(tk.ticketCode || "");
+        if (tk.decision === "SE_GAN" || tk.decision === "KHONG_CAN_CAP" || tk.decision === "CAN_BO_SUNG") {
+          state.included.add(code);
+        }
+        state.worklogs[code] = tk.worklogMinutes ?? (tk.decision === "CAN_BO_SUNG" ? 0 : 10);
+        state.sendEmails[code] = tk.sendEmail !== false;
+      });
+    }
     render();
   }
 
@@ -239,7 +255,7 @@ _JS = """
 
   window.ILVGMcpApp.init({
     appName: "ilvg-permission-preview",
-    onToolInput: (args) => { if (args && Array.isArray(args.tickets)) applyData(args); },
+    onToolInput: (args) => { if (args && typeof args === "object") applyData(args); },
     onToolResult: (data) => applyData(data),
   });
 })();

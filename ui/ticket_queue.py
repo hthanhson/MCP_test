@@ -62,12 +62,13 @@ _BODY = """
 
 _JS = """
 (function () {
-  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, showToast } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
   let state = {
     title: "Danh sách ticket ILVG đang mở",
     tickets: [],
     maxVisible: 15,
     sdpBaseUrl: "",
+    systemError: "",
     filter: "all",
     query: "",
     selected: new Set(),
@@ -97,6 +98,7 @@ _JS = """
 
   function render() {
     document.getElementById("tq-title").textContent = state.title;
+    setErrors(state.systemError ? [state.systemError] : []);
     const all = state.tickets;
     const urgent = all.filter((t) => t.isOverdue || t.isMajorIncident).length;
     const openC = all.filter((t) => String(t.status || "").toLowerCase() === "open").length;
@@ -118,7 +120,10 @@ _JS = """
 
     const tbody = document.getElementById("tq-tbody");
     if (!visible.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty">Không có ticket phù hợp bộ lọc.</td></tr>`;
+      const msg = state.systemError
+        ? "Không tải được danh sách ticket. Rê chuột vào biểu tượng cảnh báo góc trên phải để xem chi tiết lỗi."
+        : "Không có ticket phù hợp bộ lọc.";
+      tbody.innerHTML = `<tr><td colspan="6" class="empty">${msg}</td></tr>`;
     } else {
       tbody.innerHTML = visible.map((t) => {
         const code = String(t.code || t.id || "");
@@ -185,6 +190,7 @@ _JS = """
     if (Array.isArray(data.tickets)) state.tickets = data.tickets;
     if (data.maxVisible) state.maxVisible = Number(data.maxVisible) || 15;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
+    if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     render();
   }
 
@@ -232,7 +238,7 @@ _JS = """
 
   window.ILVGMcpApp.init({
     appName: "ilvg-ticket-queue",
-    onToolInput: (args) => { if (args && Array.isArray(args.tickets)) applyData(args); },
+    onToolInput: (args) => { if (args && typeof args === "object") applyData(args); },
     onToolResult: (data) => applyData(data),
   });
 })();

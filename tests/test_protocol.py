@@ -140,6 +140,25 @@ def test_tool_calls_end_to_end():
     _, r3, _ = _rpc("tools/call", {"name": "ilvg_list_templates", "arguments": {}})
     assert len(r3["result"]["structuredContent"]["templates"]) == 5
 
+    # All 5 UI tools must accept systemError, return it in structuredContent + fallback text,
+    # and embed the shared header error icon + hover tooltip
+    for tool_name, extra_args, uri in [
+        ("ilvg_ticket_queue", {"tickets": []}, UI_URIS["ticket_queue"]),
+        ("ilvg_permission_preview", {"tickets": []}, UI_URIS["permission_preview"]),
+        ("ilvg_request_action_preview", {"mode": "cap_nhat_yeu_cau", "requests": []}, UI_URIS["request_action"]),
+        ("ilvg_review_builder", {"mode": "create_form"}, UI_URIS["review_builder"]),
+        ("ilvg_status_dashboard", {"results": []}, UI_URIS["status_dashboard"]),
+    ]:
+        err_msg = "Mã CSRF không khớp, cần cập nhật tham số csrf của connector ilvg-admin-connector-v2."
+        _, resp, _ = _rpc("tools/call", {"name": tool_name, "arguments": {**extra_args, "systemError": err_msg}})
+        assert resp["result"]["structuredContent"]["systemError"] == err_msg
+        assert err_msg in resp["result"]["content"][0]["text"]
+        _, rr, _ = _rpc("resources/read", {"uri": uri})
+        html = rr["result"]["contents"][0]["text"]
+        assert 'id="ilvg-err-wrap"' in html
+        assert 'id="ilvg-err-tip"' in html
+        assert "err-wrap:hover .err-tooltip" in html
+
     # Missing arguments must return empty lists (never mock data)
     for tool_name, field in [
         ("ilvg_ticket_queue", "tickets"),

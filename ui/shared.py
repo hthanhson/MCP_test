@@ -114,6 +114,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 210px;
 }
 
 .header {
@@ -381,6 +382,95 @@ tbody tr.selected { background: var(--accent-soft); }
 }
 .toast.show { display: block; }
 .toast.err { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-bd); }
+
+.err-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.err-icon-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ok-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.err-icon-btn svg { width: 15px; height: 15px; display: block; }
+.err-icon-btn.has-error {
+  background: var(--err-bg);
+  border-color: var(--err-bd);
+  color: var(--err-fg);
+}
+.err-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.err-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--err-fg);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  display: none;
+}
+.err-icon-btn.has-error .err-count { display: inline-block; }
+.err-tooltip {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  width: min(330px, 78vw);
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  line-height: 1.45;
+  z-index: 50;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-3px);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  pointer-events: none;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+}
+.err-tooltip.has-error {
+  border-color: var(--err-bd);
+  background: var(--err-bg);
+  color: var(--err-fg);
+}
+.err-tooltip-title {
+  font-weight: 700;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+.err-tooltip-item + .err-tooltip-item { margin-top: 3px; }
+.err-wrap:hover .err-tooltip,
+.err-wrap:focus-within .err-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+}
 """
 
 SHARED_JS = f"""
@@ -654,6 +744,34 @@ SHARED_JS = f"""
     }}
   }}
 
+  function setErrors(list) {{
+    const btn = document.getElementById("ilvg-err-btn");
+    const tip = document.getElementById("ilvg-err-tip");
+    const cnt = document.getElementById("ilvg-err-count");
+    const icon = document.getElementById("ilvg-err-svg");
+    if (!btn || !tip || !cnt || !icon) return;
+    const errs = (Array.isArray(list) ? list : [list])
+      .map((e) => String(e || "").trim())
+      .filter(Boolean);
+    if (!errs.length) {{
+      btn.className = "err-icon-btn";
+      btn.setAttribute("aria-label", "Không có lỗi");
+      cnt.textContent = "";
+      icon.innerHTML = `<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m8.5 12.5 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      tip.className = "err-tooltip";
+      tip.innerHTML = `<div class="err-tooltip-title">Trạng thái: Bình thường</div><div>Không ghi nhận lỗi hệ thống.</div>`;
+    }} else {{
+      btn.className = "err-icon-btn has-error";
+      btn.setAttribute("aria-label", `Có ${{errs.length}} lỗi — rê chuột để xem chi tiết`);
+      cnt.textContent = String(errs.length);
+      icon.innerHTML = `<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v4M12 17h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`;
+      tip.className = "err-tooltip has-error";
+      tip.innerHTML =
+        `<div class="err-tooltip-title">Phát hiện ${{errs.length}} lỗi:</div>` +
+        errs.map((e) => `<div class="err-tooltip-item">• ${{esc(e)}}</div>`).join("");
+    }}
+  }}
+
   window.ILVGMcpApp = {{
     init,
     esc,
@@ -667,6 +785,7 @@ SHARED_JS = f"""
     toggleDisplayMode,
     notifySize: () => notifySize(true),
     showToast,
+    setErrors,
     getHostContext: () => hostContext,
     isInitialized: () => initialized,
   }};
@@ -674,9 +793,32 @@ SHARED_JS = f"""
 """
 
 
+ERROR_ICON_HTML = (
+    '<span class="err-wrap" id="ilvg-err-wrap">'
+    '<button type="button" class="err-icon-btn" id="ilvg-err-btn" aria-label="Không có lỗi" aria-describedby="ilvg-err-tip">'
+    '<svg id="ilvg-err-svg" viewBox="0 0 24 24" aria-hidden="true">'
+    '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" fill="none" stroke="currentColor" stroke-width="2"/>'
+    '<path d="m8.5 12.5 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+    '</svg>'
+    '<span class="err-count" id="ilvg-err-count"></span>'
+    '</button>'
+    '<span class="err-tooltip" id="ilvg-err-tip" role="tooltip">'
+    '<div class="err-tooltip-title">Trạng thái: Bình thường</div>'
+    '<div>Không ghi nhận lỗi hệ thống.</div>'
+    '</span>'
+    '</span>'
+)
+
+
 def build_mcp_app_html(title: str, body_html: str, app_css: str, app_js: str) -> str:
     """Wrap body, styles, and script into a valid standalone MCP App HTML document."""
     safe_title = escape(title)
+    if 'id="btn-display-mode"' in body_html:
+        body_html = body_html.replace(
+            '<button type="button" class="btn btn-sm" id="btn-display-mode"',
+            ERROR_ICON_HTML + '\n    <button type="button" class="btn btn-sm" id="btn-display-mode"',
+            1,
+        )
     return f"""<!DOCTYPE html>
 <html lang="vi">
 <head>

@@ -60,12 +60,13 @@ _BODY = """
 
 _JS = """
 (function () {
-  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
   let state = {
     mode: "create_form",
     ticketCode: "",
     ticketId: "",
     sdpBaseUrl: "",
+    systemError: "",
     checkPhases: [],
     orgUnits: [],
     reviewStreams: [
@@ -122,17 +123,21 @@ _JS = """
 
   function renderAlerts() {
     const parts = [];
+    const iconErrs = [];
+    if (state.systemError) iconErrs.push(state.systemError);
     if (Array.isArray(state.warnings) && state.warnings.length) {
       parts.push(`<div class="banner banner-warn">${state.warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
     if (state.lastValidation) {
       if (state.lastValidation.errors && state.lastValidation.errors.length) {
+        state.lastValidation.errors.forEach((e) => iconErrs.push(e));
         parts.push(`<div class="banner banner-err"><strong>Chưa hợp lệ:</strong>${state.lastValidation.errors.map((e) => `<div>• ${esc(e)}</div>`).join("")}</div>`);
       }
       if (state.lastValidation.warnings && state.lastValidation.warnings.length) {
         parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${state.lastValidation.warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
       }
     }
+    setErrors(iconErrs);
     document.getElementById("rb-alerts").innerHTML = parts.join("");
   }
 
@@ -445,6 +450,7 @@ _JS = """
     if (data.ticketCode !== undefined) state.ticketCode = data.ticketCode;
     if (data.ticketId !== undefined) state.ticketId = data.ticketId;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
+    if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     if (Array.isArray(data.checkPhases)) state.checkPhases = data.checkPhases;
     if (Array.isArray(data.orgUnits)) state.orgUnits = data.orgUnits;
     if (Array.isArray(data.reviewStreams) && data.reviewStreams.length) state.reviewStreams = data.reviewStreams;
@@ -513,7 +519,7 @@ _JS = """
 
   window.ILVGMcpApp.init({
     appName: "ilvg-review-builder",
-    onToolInput: (args) => { if (args && args.mode) applyData(args); },
+    onToolInput: (args) => { if (args && typeof args === "object") applyData(args); },
     onToolResult: (data) => applyData(data),
   });
 })();
