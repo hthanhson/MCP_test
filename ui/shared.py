@@ -823,7 +823,9 @@ ERROR_ICON_HTML = (
 def build_mcp_app_html(title: str, body_html: str, app_css: str, app_js: str) -> str:
     """Wrap body, styles, and script into a valid standalone MCP App HTML document."""
     safe_title = escape(title)
-    if 'id="btn-display-mode"' in body_html:
+    if "<!--err-icon-->" in body_html:
+        body_html = body_html.replace("<!--err-icon-->", ERROR_ICON_HTML, 1)
+    elif 'id="btn-display-mode"' in body_html:
         body_html = body_html.replace(
             '<button type="button" class="btn btn-sm" id="btn-display-mode"',
             ERROR_ICON_HTML + '\n    <button type="button" class="btn btn-sm" id="btn-display-mode"',

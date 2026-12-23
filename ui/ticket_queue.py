@@ -9,8 +9,53 @@ _CSS = """
 .pdetail { font-size: 11px; color: var(--text-muted); margin-top: 3px; max-width: 190px; }
 .chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent); }
 .chk:disabled { cursor: not-allowed; }
-.pager { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.pager-info { font-size: 12px; color: var(--text-muted); padding: 0 4px; }
+.pager {
+  display: inline-flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+.pg-btn, .pg-ellipsis {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  margin-left: -1px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.pg-btn:first-child, .pg-ellipsis:first-child {
+  margin-left: 0;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+}
+.pg-btn:last-child, .pg-ellipsis:last-child {
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+.pg-btn { cursor: pointer; transition: background 0.12s ease; }
+.pg-btn:hover:not(:disabled):not(.active) { background: var(--bg-hover); }
+.pg-btn.active {
+  position: relative;
+  z-index: 1;
+  background: #2fa4f5;
+  border-color: #2fa4f5;
+  color: #ffffff;
+  font-weight: 700;
+}
+:root[data-theme="dark"] .pg-btn.active {
+  background: #2b8fe0;
+  border-color: #2b8fe0;
+  color: #ffffff;
+}
+.pg-btn svg { width: 15px; height: 15px; display: block; }
+.pg-ellipsis { color: var(--text-muted); cursor: default; user-select: none; }
 .row-locked { opacity: 0.78; }
 """
 
@@ -21,6 +66,8 @@ _BODY = """
     <p class="header-sub" id="tq-sub">Đang chờ dữ liệu từ agent...</p>
   </div>
   <div class="header-actions">
+    <!--err-icon-->
+    <button type="button" class="btn btn-sm" id="tq-load-more" style="display:none">Xem tiếp</button>
     <button type="button" class="btn btn-sm" id="btn-display-mode" onclick="ILVGMcpApp.toggleDisplayMode()">Toàn màn hình</button>
   </div>
 </div>
@@ -60,12 +107,7 @@ _BODY = """
 </div>
 
 <div class="footer-bar">
-  <div class="pager" id="tq-pager">
-    <button type="button" class="btn btn-sm" id="tq-prev">Trước</button>
-    <span class="pager-info" id="tq-page-label">Trang 1/1</span>
-    <button type="button" class="btn btn-sm" id="tq-next">Sau</button>
-    <button type="button" class="btn btn-sm" id="tq-load-more" style="display:none">Xem tiếp</button>
-  </div>
+  <div class="pager" id="tq-pager" role="navigation" aria-label="Phân trang"></div>
   <div class="btn-row">
     <span class="footer-meta" id="tq-selection-info">Đã chọn 0 ticket</span>
     <button type="button" class="btn btn-sm" id="tq-clear" disabled>Bỏ chọn</button>
@@ -143,6 +185,58 @@ _JS = """
         if (!hay.includes(q)) return false;
       }
       return true;
+    });
+  }
+
+  function buildPageItems(current, total) {
+    if (total <= 5) {
+      const arr = [];
+      for (let i = 1; i <= total; i++) arr.push(i);
+      return arr;
+    }
+    if (current <= 2) return [1, 2, "...", total];
+    if (current === 3) return [1, 2, 3, 4, "...", total];
+    if (current >= total - 1) return [1, "...", total - 1, total];
+    if (current === total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
+    return [1, "...", current - 1, current, current + 1, "...", total];
+  }
+
+  function renderPager(totalPages) {
+    const pager = document.getElementById("tq-pager");
+    const items = buildPageItems(state.currentPage, totalPages);
+    const parts = [];
+    if (state.currentPage > 1) {
+      parts.push(
+        `<button type="button" class="pg-btn" data-page="${state.currentPage - 1}" aria-label="Trang trước">` +
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
+        `</button>`
+      );
+    }
+    items.forEach((it) => {
+      if (it === "...") {
+        parts.push(`<span class="pg-ellipsis" aria-hidden="true">...</span>`);
+      } else {
+        const active = it === state.currentPage;
+        parts.push(
+          `<button type="button" class="pg-btn ${active ? "active" : ""}" data-page="${it}" ${active ? 'aria-current="page"' : ""}>${it}</button>`
+        );
+      }
+    });
+    if (state.currentPage < totalPages) {
+      parts.push(
+        `<button type="button" class="pg-btn" data-page="${state.currentPage + 1}" aria-label="Trang sau">` +
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
+        `</button>`
+      );
+    }
+    pager.innerHTML = parts.join("");
+    pager.querySelectorAll(".pg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = Number(btn.getAttribute("data-page"));
+        if (!Number.isFinite(p) || p === state.currentPage || p < 1 || p > totalPages) return;
+        state.currentPage = p;
+        render();
+      });
     });
   }
 
@@ -225,13 +319,10 @@ _JS = """
       }).join("");
     }
 
-    // Pagination buttons
-    document.getElementById("tq-page-label").textContent = `Trang ${state.currentPage}/${totalPages}`;
-    document.getElementById("tq-prev").disabled = state.currentPage <= 1;
-    document.getElementById("tq-next").disabled = state.currentPage >= totalPages;
+    // Segmented pagination & header Xem tiếp button
+    renderPager(totalPages);
     const loadMoreBtn = document.getElementById("tq-load-more");
-    const showMore = Boolean(state.hasMore) && state.currentPage === totalPages;
-    loadMoreBtn.style.display = showMore ? "inline-flex" : "none";
+    loadMoreBtn.style.display = state.hasMore ? "inline-flex" : "none";
     loadMoreBtn.disabled = state.loadMoreSent || state.sending;
 
     // Footer selection counts across ALL pages
@@ -338,14 +429,6 @@ _JS = """
       if (ev.target.checked) state.selected.add(c);
       else state.selected.delete(c);
     });
-    render();
-  });
-
-  document.getElementById("tq-prev").addEventListener("click", () => {
-    if (state.currentPage > 1) { state.currentPage--; render(); }
-  });
-  document.getElementById("tq-next").addEventListener("click", () => {
-    state.currentPage++;
     render();
   });
 
