@@ -54,6 +54,82 @@ def test_notification_returns_202():
     assert body is None
 
 
+def test_no_literal_newlines_in_js_quotes():
+    """Guard against Python triple-quoted strings turning \\n into broken JS string literals."""
+    import re
+    from ui.preview_host import render_preview_host
+
+    def scan(label, code):
+        i = 0
+        n = len(code)
+        prev_sig = ""
+        while i < n:
+            ch = code[i]
+            nxt = code[i + 1] if i + 1 < n else ""
+            if ch == "/" and nxt == "/":
+                while i < n and code[i] != "\n":
+                    i += 1
+                continue
+            if ch == "/" and nxt == "*":
+                i += 2
+                while i + 1 < n and not (code[i] == "*" and code[i + 1] == "/"):
+                    i += 1
+                i += 2
+                continue
+            if ch == "/" and prev_sig in ("", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", ";", "\n"):
+                i += 1
+                while i < n:
+                    if code[i] == "\\":
+                        i += 2
+                        continue
+                    if code[i] == "/":
+                        i += 1
+                        while i < n and code[i].isalpha():
+                            i += 1
+                        break
+                    i += 1
+                prev_sig = "r"
+                continue
+            if ch in ('"', "'"):
+                q = ch
+                i += 1
+                while i < n:
+                    if code[i] == "\\":
+                        i += 2
+                        continue
+                    assert code[i] != "\n", f"{label}: literal newline inside JS {q}...{q} string"
+                    if code[i] == q:
+                        i += 1
+                        break
+                    i += 1
+                prev_sig = "s"
+                continue
+            if ch == "`":
+                i += 1
+                while i < n:
+                    if code[i] == "\\":
+                        i += 2
+                        continue
+                    if code[i] == "`":
+                        i += 1
+                        break
+                    i += 1
+                prev_sig = "s"
+                continue
+            if not ch.isspace():
+                prev_sig = ch
+            i += 1
+
+    all_pages = [("preview_host", render_preview_host())]
+    for name, uri in UI_URIS.items():
+        _, rr, _ = _rpc("resources/read", {"uri": uri})
+        all_pages.append((name, rr["result"]["contents"][0]["text"]))
+
+    for label, html in all_pages:
+        for idx, script in enumerate(re.findall(r"<script>(.*?)</script>", html, flags=re.S)):
+            scan(f"{label}[{idx}]", script)
+
+
 def test_tool_schemas_copilot_studio_compatible():
     """No union types and every array schema must declare items."""
     _, tools_resp, _ = _rpc("tools/list")

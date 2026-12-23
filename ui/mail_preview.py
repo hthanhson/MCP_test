@@ -43,7 +43,7 @@ _BODY = """
 </div>
 """
 
-_JS = """
+_JS = r"""
 (function () {
   const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, setErrors, showToast } = window.ILVGMcpApp;
   let state = {
