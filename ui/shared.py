@@ -28,6 +28,9 @@ SHARED_CSS = """
   --err-bg: #fdecec;
   --err-fg: #b42318;
   --err-bd: #f3b8b4;
+  --orange-bg: #fff1e6;
+  --orange-fg: #b44b00;
+  --orange-bd: #f2bf96;
   --info-bg: #ebf3fc;
   --info-fg: #0b5394;
   --info-bd: #b7d4f4;
@@ -62,6 +65,9 @@ SHARED_CSS = """
     --err-bg: rgba(248, 81, 73, 0.18);
     --err-fg: #ffa198;
     --err-bd: rgba(248, 81, 73, 0.42);
+    --orange-bg: rgba(219, 109, 40, 0.2);
+    --orange-fg: #ffa657;
+    --orange-bd: rgba(219, 109, 40, 0.45);
     --info-bg: rgba(71, 158, 245, 0.18);
     --info-fg: #9ccbfa;
     --info-bd: rgba(71, 158, 245, 0.42);
@@ -92,6 +98,9 @@ SHARED_CSS = """
   --err-bg: rgba(248, 81, 73, 0.18);
   --err-fg: #ffa198;
   --err-bd: rgba(248, 81, 73, 0.42);
+  --orange-bg: rgba(219, 109, 40, 0.2);
+  --orange-fg: #ffa657;
+  --orange-bd: rgba(219, 109, 40, 0.45);
   --info-bg: rgba(71, 158, 245, 0.18);
   --info-fg: #9ccbfa;
   --info-bd: rgba(71, 158, 245, 0.42);
@@ -215,6 +224,7 @@ html, body {
 }
 .badge-ok { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-bd); }
 .badge-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+.badge-orange { background: var(--orange-bg); color: var(--orange-fg); border-color: var(--orange-bd); }
 .badge-err { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-bd); }
 .badge-info { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-bd); }
 .badge-neutral { background: var(--bg-subtle); color: var(--text-muted); border-color: var(--border); }

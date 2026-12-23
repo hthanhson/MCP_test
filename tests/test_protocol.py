@@ -78,16 +78,20 @@ def test_tool_schemas_copilot_studio_compatible():
 def test_tools_list_and_ui_resources_contract():
     _, tools_resp, _ = _rpc("tools/list")
     tools = tools_resp["result"]["tools"]
-    assert len(tools) == 8
+    assert len(tools) == 9
 
     ui_tools = [t for t in tools if t["_meta"]["ui"].get("resourceUri")]
     app_only = [t for t in tools if t["_meta"]["ui"].get("visibility") == ["app"]]
-    assert len(ui_tools) == 5
+    assert len(ui_tools) == 6
     assert len(app_only) == 3
+
+    tool_names = {t["name"] for t in tools}
+    assert "ilvg_mail_preview" in tool_names
 
     _, res_list_resp, _ = _rpc("resources/list")
     resources = res_list_resp["result"]["resources"]
-    assert len(resources) == len(UI_URIS)
+    assert len(resources) == len(UI_URIS) == 6
+    assert UI_URIS["mail_preview"] in {r["uri"] for r in resources}
 
     for uri in UI_URIS.values():
         status, read_resp, _ = _rpc("resources/read", {"uri": uri})
@@ -137,16 +141,87 @@ def test_tool_calls_end_to_end():
     )
     assert r2["result"]["structuredContent"]["valid"] is False
 
-    _, r3, _ = _rpc("tools/call", {"name": "ilvg_list_templates", "arguments": {}})
-    assert len(r3["result"]["structuredContent"]["templates"]) == 5
+    # Ticket queue: Resolved + DA_XU_LY stays visible; Resolved + CHUA_XU_LY is excluded
+    _, r_tq, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_ticket_queue",
+            "arguments": {
+                "pageSize": 15,
+                "totalCount": 50,
+                "hasMore": True,
+                "tickets": [
+                    {"code": "900001", "id": "1001", "subject": "Old closed", "status": "Resolved", "processStatus": "CHUA_XU_LY"},
+                    {"code": "900002", "id": "1002", "subject": "Just done", "status": "Resolved", "processStatus": "DA_XU_LY", "processDetail": "Đã gán quyền"},
+                    {"code": "900003", "id": "1003", "subject": "Open item", "status": "Open", "isOverdue": True},
+                ],
+            },
+        },
+    )
+    tq_sc = r_tq["result"]["structuredContent"]
+    assert [t["code"] for t in tq_sc["tickets"]] == ["900003", "900002"]
+    assert tq_sc["totalActive"] == 1
+    assert tq_sc["processedCount"] == 1
+    assert tq_sc["totalCount"] == 50
+    assert tq_sc["hasMore"] is True
+    assert tq_sc["pageSize"] == 15
 
-    # All 5 UI tools must accept systemError, return it in structuredContent + fallback text,
+    # Mail preview tool contract
+    _, r_mail, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_mail_preview",
+            "arguments": {
+                "mails": [
+                    {"ticketCode": "900001", "requesterEmail": "a@example.com", "subject": "", "body": "Dong 1\nDong 2"},
+                ]
+            },
+        },
+    )
+    assert r_mail["result"]["structuredContent"]["mails"][0]["ticketCode"] == "900001"
+    assert "Dong 1\nDong 2" in r_mail["result"]["content"][0]["text"]
+
+    # Status dashboard counts DA_GUI_MAIL + DA_GHI_NOTE in counts.mail
+    _, r_sd, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_status_dashboard",
+            "arguments": {
+                "results": [
+                    {"ticketCode": "900001", "status": "DA_GUI_MAIL", "detail": "Đã gửi", "mailBody": "Noi dung"},
+                    {"ticketCode": "900002", "status": "DA_GHI_NOTE", "detail": "Bản cũ"},
+                ]
+            },
+        },
+    )
+    assert r_sd["result"]["structuredContent"]["counts"]["mail"] == 2
+
+    # Review builder passes through current object cleanly
+    _, r_rb, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_review_builder",
+            "arguments": {
+                "mode": "edit_phase",
+                "current": {"name": "Kỳ cũ", "status": "bat", "orgIds": "45002501"},
+            },
+        },
+    )
+    assert r_rb["result"]["structuredContent"]["current"]["name"] == "Kỳ cũ"
+
+    _, r3, _ = _rpc("tools/call", {"name": "ilvg_list_templates", "arguments": {}})
+    tpl_tools = {t["tool"] for t in r3["result"]["structuredContent"]["templates"]}
+    assert len(tpl_tools) == 6
+    assert "ilvg_mail_preview" in tpl_tools
+
+    # All 6 UI tools must accept systemError, return it in structuredContent + fallback text,
     # and embed the shared header error icon + hover tooltip
     for tool_name, extra_args, uri in [
         ("ilvg_ticket_queue", {"tickets": []}, UI_URIS["ticket_queue"]),
         ("ilvg_permission_preview", {"tickets": []}, UI_URIS["permission_preview"]),
         ("ilvg_request_action_preview", {"mode": "cap_nhat_yeu_cau", "requests": []}, UI_URIS["request_action"]),
         ("ilvg_review_builder", {"mode": "create_form"}, UI_URIS["review_builder"]),
+        ("ilvg_mail_preview", {"mails": []}, UI_URIS["mail_preview"]),
         ("ilvg_status_dashboard", {"results": []}, UI_URIS["status_dashboard"]),
     ]:
         err_msg = "Mã CSRF không khớp, cần cập nhật tham số csrf của connector ilvg-admin-connector-v2."
@@ -164,6 +239,7 @@ def test_tool_calls_end_to_end():
         ("ilvg_ticket_queue", "tickets"),
         ("ilvg_permission_preview", "tickets"),
         ("ilvg_request_action_preview", "requests"),
+        ("ilvg_mail_preview", "mails"),
         ("ilvg_status_dashboard", "results"),
     ]:
         _, empty_resp, _ = _rpc("tools/call", {"name": tool_name, "arguments": {}})
@@ -181,7 +257,8 @@ def test_live_http_server_and_api_key_auth():
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["uiResourcesCount"] == 5
+            assert data["uiResourcesCount"] == 6
+            assert data["toolsCount"] == 9
 
         # /preview returns host test console HTML (no mock-args endpoint)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/preview") as resp:
@@ -224,7 +301,7 @@ def test_live_http_server_and_api_key_auth():
         with urllib.request.urlopen(req_ok) as resp:
             assert resp.status == 200
             payload = json.loads(resp.read().decode("utf-8"))
-            assert len(payload["result"]["tools"]) == 8
+            assert len(payload["result"]["tools"]) == 9
     finally:
         httpd.shutdown()
         httpd.server_close()

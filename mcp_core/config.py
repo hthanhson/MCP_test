@@ -18,7 +18,7 @@ SDP_REQUEST_URL_TEMPLATE = (
 
 # Request types from ILVG agent settings.mcs.yml
 REQUEST_TYPE_LABELS = {
-    1: "Chỉnh sửa thông tin cá nhân (chỉ ghi note HR)",
+    1: "Chỉnh sửa thông tin cá nhân (gửi mail cho requester)",
     2: "Đăng ký nghỉ",
     3: "Công tác / đào tạo",
     4: "Thay đổi phân ca",
@@ -37,7 +37,7 @@ REQUEST_TYPE_LABELS = {
     22: "Yêu cầu hỗ trợ liên quan BH (Cần bạn xem)",
     23: "Quyết toán thuế (Cần bạn xem)",
     24: "Phân quyền SAP-HCM (Cần bạn xem)",
-    25: "Quản lý hồ sơ bản mềm / upload hồ sơ (chỉ ghi note IT)",
+    25: "Quản lý hồ sơ bản mềm / upload hồ sơ (gửi mail cho requester)",
 }
 
 # Forbidden from calling Cap nhat trang thai yeu cau (quan tri)
@@ -65,6 +65,7 @@ UI_URIS = {
     "request_action": "ui://ilvg/request-action.html",
     "review_builder": "ui://ilvg/review-builder.html",
     "status_dashboard": "ui://ilvg/status-dashboard.html",
+    "mail_preview": "ui://ilvg/mail-preview.html",
 }
 
 DEFAULT_CSP = {

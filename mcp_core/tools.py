@@ -26,49 +26,83 @@ def _handle_ticket_queue(args: dict[str, Any]) -> dict[str, Any]:
     tickets = args.get("tickets")
     if not isinstance(tickets, list):
         tickets = []
+    page_size = max(1, int(args.get("pageSize") or 15))
     max_visible = int(args.get("maxVisible") or 15)
+    raw_total_count = args.get("totalCount")
+    total_count = int(raw_total_count) if raw_total_count not in (None, "") else None
+    has_more = bool(args.get("hasMore", False))
     title = str(args.get("title") or "Danh sách ticket ILVG đang mở").strip()
 
-    # Exclude Closed / Resolved / Canceled per settings.mcs.yml
+    # Only exclude closed/resolved/canceled tickets when processStatus is CHUA_XU_LY or blank
     excluded = {"closed", "resolved", "canceled", "cancelled"}
-    active = [
-        t for t in tickets
-        if isinstance(t, dict) and str(t.get("status") or "").strip().lower() not in excluded
-    ]
-    # Urgent (overdue / major incident) first
-    active.sort(
+    valid_process_statuses = {"CHUA_XU_LY", "CHO_XAC_NHAN", "DA_XU_LY", "CAN_BAN_XEM", "LOI"}
+    kept: list[dict[str, Any]] = []
+    for t in tickets:
+        if not isinstance(t, dict):
+            continue
+        p_status = str(t.get("processStatus") or "CHUA_XU_LY").strip().upper()
+        if p_status not in valid_process_statuses:
+            p_status = "CHUA_XU_LY"
+        sdp_status = str(t.get("status") or "").strip().lower()
+        if sdp_status in excluded and p_status == "CHUA_XU_LY":
+            continue
+        item = dict(t)
+        item["processStatus"] = p_status
+        kept.append(item)
+
+    # Keep existing sort order (urgent first, then dueBy); do NOT push processed rows to bottom
+    kept.sort(
         key=lambda t: (
             0 if (t.get("isOverdue") or t.get("isMajorIncident")) else 1,
             str(t.get("dueBy") or "9999"),
         )
     )
-    total = len(active)
-    overdue_count = sum(1 for t in active if t.get("isOverdue") or t.get("isMajorIncident"))
-    shown = active[:max_visible]
-    remaining = max(0, total - len(shown))
+
+    total_active = sum(
+        1 for t in kept if str(t.get("status") or "").strip().lower() not in excluded
+    )
+    processed_count = sum(1 for t in kept if t.get("processStatus") == "DA_XU_LY")
+    overdue_count = sum(
+        1
+        for t in kept
+        if (t.get("isOverdue") or t.get("isMajorIncident"))
+        and str(t.get("status") or "").strip().lower() not in excluded
+    )
+    shown = kept[:page_size]
+    remaining = max(0, len(kept) - len(shown))
 
     system_error = str(args.get("systemError") or "").strip()
-    lines = [f"{title}: {total} ticket đang mở ({overdue_count} gấp/quá hạn)."]
+    lines = [
+        f"{title}: {total_active} ticket đang mở ({overdue_count} gấp/quá hạn), đã xử lý {processed_count}/{len(kept)}."
+    ]
+    if total_count is not None:
+        lines.append(f"Tổng ticket trên hệ thống: {total_count}.")
     if system_error:
         lines.append(f"Lỗi: {system_error}")
     for t in shown[:5]:
         code = t.get("code") or t.get("id") or "?"
         subj = str(t.get("subject") or "")[:60]
         st = t.get("status") or ""
-        lines.append(f"- #{code}: {subj} ({st})")
+        ps = t.get("processStatus") or "CHUA_XU_LY"
+        lines.append(f"- #{code}: {subj} ({st} · {ps})")
     if remaining > 0:
-        lines.append(f"(còn {remaining} ticket)")
+        lines.append(f"(còn {remaining} ticket ở trang sau)")
 
-    structured = {
+    structured: dict[str, Any] = {
         "title": title,
         "maxVisible": max_visible,
-        "totalActive": total,
+        "pageSize": page_size,
+        "hasMore": has_more,
+        "totalActive": total_active,
+        "processedCount": processed_count,
         "overdueCount": overdue_count,
         "remainingCount": remaining,
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
         "systemError": system_error,
-        "tickets": active,
+        "tickets": kept,
     }
+    if total_count is not None:
+        structured["totalCount"] = total_count
     return _text_result("\n".join(lines), structured)
 
 
@@ -145,6 +179,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
     ticket_id = str(args.get("ticketId") or "").strip()
     system_error = str(args.get("systemError") or "").strip()
     prefill = args.get("prefill") if isinstance(args.get("prefill"), dict) else {}
+    current = args.get("current") if isinstance(args.get("current"), dict) else {}
     check_phases = args.get("checkPhases") if isinstance(args.get("checkPhases"), list) else []
     org_units = args.get("orgUnits") if isinstance(args.get("orgUnits"), list) else []
     review_streams = (
@@ -176,6 +211,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
         "systemError": system_error,
         "prefill": prefill,
+        "current": current,
         "checkPhases": check_phases,
         "orgUnits": org_units,
         "reviewStreams": review_streams,
@@ -194,11 +230,11 @@ def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
 
     ok_statuses = {"DA_GAN", "DA_HUY", "DA_MO_KHOA", "DA_CAP_NHAT", "DA_TAO", "KHONG_CAN_CAP"}
     ok_count = sum(1 for r in results if str(r.get("status") or "") in ok_statuses)
-    note_count = sum(1 for r in results if str(r.get("status") or "") == "DA_GHI_NOTE")
+    mail_count = sum(1 for r in results if str(r.get("status") or "") in {"DA_GUI_MAIL", "DA_GHI_NOTE"})
     review_count = sum(1 for r in results if str(r.get("status") or "") == "CAN_BAN_XEM")
     err_count = sum(1 for r in results if str(r.get("status") or "") == "LOI")
 
-    lines = [f"{title}: {ok_count} thành công, {note_count} đã ghi note, {review_count} cần bạn xem, {err_count} lỗi."]
+    lines = [f"{title}: {ok_count} thành công, {mail_count} đã gửi mail, {review_count} cần bạn xem, {err_count} lỗi."]
     if system_error:
         lines.append(f"Lỗi: {system_error}")
     if summary:
@@ -212,11 +248,39 @@ def _handle_status_dashboard(args: dict[str, Any]) -> dict[str, Any]:
         "counts": {
             "total": len(results),
             "success": ok_count,
-            "note": note_count,
+            "mail": mail_count,
+            "note": mail_count,
             "review": review_count,
             "error": err_count,
         },
         "results": results,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
+def _handle_mail_preview(args: dict[str, Any]) -> dict[str, Any]:
+    title = str(args.get("title") or "Mail chờ gửi cho requester").strip()
+    mails = args.get("mails")
+    if not isinstance(mails, list):
+        mails = []
+    system_error = str(args.get("systemError") or "").strip()
+
+    lines = [f"{title}: {len(mails)} mail chờ gửi."]
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
+    for m in mails:
+        if not isinstance(m, dict):
+            continue
+        code = str(m.get("ticketCode") or "?").lstrip("#")
+        subj = str(m.get("subject") or "").strip()
+        body = str(m.get("body") or "")
+        lines.append(f"- #{code}" + (f" ({subj})" if subj else "") + f":\n{body}")
+
+    structured = {
+        "title": title,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "mails": mails,
+        "systemError": system_error,
     }
     return _text_result("\n".join(lines), structured)
 
@@ -246,6 +310,7 @@ def _handle_list_templates(_args: dict[str, Any]) -> dict[str, Any]:
         {"tool": "ilvg_permission_preview", "uri": UI_URIS["permission_preview"], "label": "Xem trước & xác nhận phân quyền QTNS"},
         {"tool": "ilvg_request_action_preview", "uri": UI_URIS["request_action"], "label": "Xử lý đơn ILVG & mở khóa công"},
         {"tool": "ilvg_review_builder", "uri": UI_URIS["review_builder"], "label": "Kỳ đánh giá, Biểu mẫu & Pool KPI"},
+        {"tool": "ilvg_mail_preview", "uri": UI_URIS["mail_preview"], "label": "Xem, sửa, chọn & gửi mail requester"},
         {"tool": "ilvg_status_dashboard", "uri": UI_URIS["status_dashboard"], "label": "Báo cáo kết quả xử lý"},
     ]
     return _text_result(
@@ -267,7 +332,10 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "type": "object",
                 "properties": {
                     "title": {"type": "string", "description": "Tiêu đề hiển thị trên thẻ."},
-                    "maxVisible": {"type": "integer", "default": 15, "description": "Số dòng tối đa hiển thị ban đầu."},
+                    "maxVisible": {"type": "integer", "default": 15, "description": "Giữ tương thích cũ; phân trang dùng pageSize."},
+                    "pageSize": {"type": "integer", "default": 15, "description": "Số dòng mỗi trang."},
+                    "totalCount": {"type": "integer", "description": "Tổng ticket thật, kể cả phần chưa tải."},
+                    "hasMore": {"type": "boolean", "default": False, "description": "Còn ticket chưa tải."},
                     "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd 401/CSRF/lỗi kết nối). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "tickets": {
                         "type": "array",
@@ -276,10 +344,17 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                             "type": "object",
                             "properties": {
                                 "id": {"type": "string", "description": "ID dài của ticket trên SDP."},
-                                "code": {"type": "string", "description": "Mã ticket ngắn (vd 901241)."},
+                                "code": {"type": "string", "description": "Mã ticket ngắn (vd \"901241\"), không kèm dấu #."},
                                 "subject": {"type": "string"},
                                 "description": {"type": "string", "description": "Mô tả ngắn tối đa ~80 ký tự."},
-                                "status": {"type": "string"},
+                                "status": {"type": "string", "description": "Trạng thái thật trên SDP (Open, In Progress, On Hold, Resolved...)."},
+                                "processStatus": {
+                                    "type": "string",
+                                    "enum": ["CHUA_XU_LY", "CHO_XAC_NHAN", "DA_XU_LY", "CAN_BAN_XEM", "LOI"],
+                                    "default": "CHUA_XU_LY",
+                                    "description": "Trạng thái agent đã xử lý ticket này hay chưa.",
+                                },
+                                "processDetail": {"type": "string", "description": "Kết quả hoặc việc technician cần làm, một câu ngắn."},
                                 "priority": {"type": "string"},
                                 "dueBy": {"type": "string"},
                                 "category": {"type": "string"},
@@ -401,6 +476,11 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                             "type": "object",
                             "properties": {
                                 "requestId": {"type": "string"},
+                                "ticketCode": {"type": "string", "description": "Mã ticket ngắn mà đơn thuộc về (không kèm #), dùng khi gộp nhiều ticket."},
+                                "ticketId": {"type": "string", "description": "ID dài ticket trên SDP."},
+                                "employeeName": {"type": "string", "description": "Tên nhân viên của đơn."},
+                                "explainFrom": {"type": "string", "description": "Giải trình từ (chỉ cho mo_khoa_cong)."},
+                                "explainTo": {"type": "string", "description": "Giải trình đến (chỉ cho mo_khoa_cong)."},
                                 "requestTypeId": {"type": "string", "description": "Mã loại đơn dạng chuỗi số (vd \"2\"), hoặc \"?\" nếu chưa rõ."},
                                 "requestTypeName": {"type": "string"},
                                 "action": {"type": "string"},
@@ -445,7 +525,23 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     },
                     "ticketCode": {"type": "string"},
                     "ticketId": {"type": "string"},
-                    "prefill": {"type": "object", "description": "Dữ liệu đã đọc từ ticket/chat để điền sẵn."},
+                    "prefill": {"type": "object", "description": "Dữ liệu đã đọc từ ticket/chat để điền sẵn (edit_phase hỗ trợ orgIds, quarterStartDate, quarterEndDate; switch_pool hỗ trợ poolName, employeeName, newPersonName)."},
+                    "current": {
+                        "type": "object",
+                        "description": "Giá trị hiện tại, lấy từ chi_tiet.hien_tai của bước xem_truoc.",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "description": {"type": "string"},
+                            "startDate": {"type": "string"},
+                            "endDate": {"type": "string"},
+                            "status": {"type": "string", "enum": ["", "bat", "tat"]},
+                            "orgIds": {"type": "string"},
+                            "quarterStartDate": {"type": "string"},
+                            "quarterEndDate": {"type": "string"},
+                            "personId": {"type": "string"},
+                            "personName": {"type": "string"},
+                        },
+                    },
                     "checkPhases": {"type": "array", "items": {"type": "object"}},
                     "orgUnits": {"type": "array", "items": {"type": "object"}},
                     "reviewStreams": {"type": "array", "items": {"type": "object"}},
@@ -461,6 +557,54 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
             },
         },
         _handle_review_builder,
+    ),
+    (
+        {
+            "name": "ilvg_mail_preview",
+            "title": "Xem & gửi mail requester",
+            "description": (
+                "Hiển thị màn xem, sửa tiêu đề/nội dung, chọn và xác nhận gửi mail cho requester "
+                "(một hoặc nhiều ticket) trước khi ME Bot BO thực hiện gửi."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["mails"],
+                "properties": {
+                    "title": {"type": "string", "default": "Mail chờ gửi cho requester"},
+                    "mails": {
+                        "type": "array",
+                        "description": "Mỗi ticket một phần tử.",
+                        "items": {
+                            "type": "object",
+                            "required": ["ticketCode", "body"],
+                            "properties": {
+                                "ticketCode": {"type": "string", "description": "Mã ticket ngắn, không có dấu #."},
+                                "ticketId": {"type": "string", "description": "ID dài trên SDP, để mở link."},
+                                "requesterName": {"type": "string", "description": "Chỉ để hiển thị."},
+                                "requesterEmail": {"type": "string", "description": "Chỉ để hiển thị. Trống thì khóa ô chọn."},
+                                "requestSummary": {"type": "string", "description": "Yêu cầu của requester, một câu."},
+                                "templateName": {"type": "string", "description": "Tên mẫu mail."},
+                                "subject": {"type": "string", "description": "Trống thì flow tự đặt tiêu đề Re: ..."},
+                                "body": {"type": "string", "description": "Nguyên văn mail, chữ thường, xuống dòng bằng \\n."},
+                                "notes": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": "Lưu ý cho technician.",
+                                },
+                            },
+                        },
+                    },
+                    "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (nếu có). Dù có lỗi vẫn mở UI."},
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["mail_preview"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_mail_preview,
     ),
     (
         {
@@ -492,6 +636,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                                         "DA_GAN",
                                         "DA_HUY",
                                         "DA_MO_KHOA",
+                                        "DA_GUI_MAIL",
                                         "DA_GHI_NOTE",
                                         "DA_CAP_NHAT",
                                         "DA_TAO",
@@ -502,6 +647,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                                 },
                                 "detail": {"type": "string"},
                                 "notes": {"type": "string"},
+                                "mailBody": {"type": "string", "description": "Nội dung mail đã gửi (nếu có) để bấm xem lại."},
                             },
                             "required": ["ticketCode", "status", "detail"],
                         },
@@ -553,6 +699,8 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "year": {"type": "string", "description": "Năm đánh giá dạng chuỗi số, vd \"2027\"."},
                     "startDate": {"type": "string"},
                     "endDate": {"type": "string"},
+                    "quarterStartDate": {"type": "string", "description": "Ngày bắt đầu quý yyyy-MM-dd (cho edit_phase)."},
+                    "quarterEndDate": {"type": "string", "description": "Ngày kết thúc quý yyyy-MM-dd (cho edit_phase)."},
                     "isQuarterly": {"type": "boolean"},
                     "orgIds": {"type": "string", "description": "ID đơn vị cấp 2 nối bằng dấu phẩy, vd \"45002501,45000010\"."},
                     "status": {"type": "string"},
@@ -622,6 +770,14 @@ def get_ui_resources_metadata() -> list[dict[str, Any]]:
             "name": "ilvg-review-builder",
             "title": "Quản lý đánh giá QTNS",
             "description": "Giao diện tạo/sửa kỳ đánh giá, biểu mẫu (không cần viết JSON) và đổi người đánh giá pool.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["mail_preview"],
+            "name": "ilvg-mail-preview",
+            "title": "Xem & gửi mail requester",
+            "description": "Giao diện xem, sửa, chọn và xác nhận gửi mail cho requester.",
             "mimeType": MCP_APPS_MIME_TYPE,
             "_meta": {"ui": meta_ui},
         },

@@ -4,6 +4,18 @@ from .shared import build_mcp_app_html
 
 _CSS = """
 .host-pill { font-size: 11px; color: var(--text-subtle); }
+.mail-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.45;
+  display: none;
+}
+.mail-box.open { display: block; }
 """
 
 _BODY = """
@@ -24,7 +36,7 @@ _BODY = """
   <div class="pill-group" id="sd-filters">
     <button type="button" class="pill active" data-f="all">Tất cả</button>
     <button type="button" class="pill" data-f="ok">Thành công</button>
-    <button type="button" class="pill" data-f="note">Đã ghi note</button>
+    <button type="button" class="pill" data-f="mail">Đã gửi mail</button>
     <button type="button" class="pill" data-f="review">Cần bạn xem</button>
     <button type="button" class="pill" data-f="err">Lỗi</button>
   </div>
@@ -64,11 +76,12 @@ _JS = """
     DA_CAP_NHAT: { label: "Đã cập nhật", cls: "badge-ok", group: "ok" },
     DA_TAO: { label: "Đã tạo", cls: "badge-ok", group: "ok" },
     KHONG_CAN_CAP: { label: "Không cần cấp", cls: "badge-info", group: "ok" },
-    DA_GHI_NOTE: { label: "Đã ghi note", cls: "badge-info", group: "note" },
+    DA_GUI_MAIL: { label: "Đã gửi mail", cls: "badge-info", group: "mail" },
+    DA_GHI_NOTE: { label: "Đã ghi note", cls: "badge-info", group: "mail" },
     CAN_BAN_XEM: { label: "Cần bạn xem", cls: "badge-warn", group: "review" },
     LOI: { label: "Lỗi", cls: "badge-err", group: "err" },
   };
-  let state = { title: "Kết quả xử lý ILVG", summary: "", sdpBaseUrl: "", systemError: "", results: [], filter: "all" };
+  let state = { title: "Kết quả xử lý ILVG", summary: "", sdpBaseUrl: "", systemError: "", results: [], filter: "all", openMails: new Set() };
 
   function render() {
     document.getElementById("sd-title").textContent = state.title;
@@ -80,22 +93,24 @@ _JS = """
     });
     setErrors(iconErrs);
 
-    const c = { ok: 0, note: 0, review: 0, err: 0 };
+    const c = { ok: 0, mail: 0, review: 0, err: 0 };
     state.results.forEach((r) => {
       const m = STATUS_META[r.status] || { group: "review" };
       c[m.group] = (c[m.group] || 0) + 1;
     });
     document.getElementById("sd-kpis").innerHTML =
       `<div class="kpi ok"><div class="kpi-label">Thành công</div><div class="kpi-value">${c.ok}</div></div>` +
-      `<div class="kpi info"><div class="kpi-label">Đã ghi note</div><div class="kpi-value">${c.note}</div></div>` +
+      `<div class="kpi info"><div class="kpi-label">Đã gửi mail</div><div class="kpi-value">${c.mail}</div></div>` +
       `<div class="kpi warn"><div class="kpi-label">Cần bạn xem</div><div class="kpi-value">${c.review}</div></div>` +
       `<div class="kpi err"><div class="kpi-label">Lỗi</div><div class="kpi-value">${c.err}</div></div>`;
 
-    const list = state.results.filter((r) => {
-      if (state.filter === "all") return true;
-      const m = STATUS_META[r.status] || { group: "review" };
-      return m.group === state.filter;
-    });
+    const list = state.results
+      .map((r, idx) => ({ r, idx }))
+      .filter(({ r }) => {
+        if (state.filter === "all") return true;
+        const m = STATUS_META[r.status] || { group: "review" };
+        return m.group === state.filter;
+      });
     const tbody = document.getElementById("sd-tbody");
     if (!list.length) {
       const msg = state.systemError
@@ -104,9 +119,11 @@ _JS = """
       tbody.innerHTML = `<tr><td colspan="4" class="empty">${msg}</td></tr>`;
       return;
     }
-    tbody.innerHTML = list.map((r) => {
+    tbody.innerHTML = list.map(({ r, idx }) => {
       const m = STATUS_META[r.status] || { label: r.status || "-", cls: "badge-neutral" };
       const url = sdpTicketUrl(r.ticketId, state.sdpBaseUrl);
+      const hasMail = Boolean(String(r.mailBody || "").trim());
+      const isOpen = state.openMails.has(idx);
       return `<tr>
         <td>${url
           ? `<button type="button" class="link-btn sd-open" data-url="${esc(url)}">#${esc(r.ticketCode)}</button>`
@@ -115,12 +132,27 @@ _JS = """
         </td>
         <td>${esc(r.action || "-")}</td>
         <td><span class="badge ${m.cls}">${esc(m.label)}</span></td>
-        <td>${esc(r.detail || "")}${r.notes ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(r.notes)}</div>` : ""}</td>
+        <td>
+          <div>${esc(r.detail || "")}</div>
+          ${r.notes ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(r.notes)}</div>` : ""}
+          ${hasMail ? `<div style="margin-top:5px">
+            <button type="button" class="btn btn-sm btn-ghost sd-mail-toggle" data-idx="${idx}">${isOpen ? "Ẩn mail đã gửi" : "Xem lại mail"}</button>
+            <div class="mail-box ${isOpen ? "open" : ""}">${esc(r.mailBody)}</div>
+          </div>` : ""}
+        </td>
       </tr>`;
     }).join("");
 
     tbody.querySelectorAll(".sd-open").forEach((el) => {
       el.addEventListener("click", () => openLink(el.getAttribute("data-url")));
+    });
+    tbody.querySelectorAll(".sd-mail-toggle").forEach((el) => {
+      el.addEventListener("click", () => {
+        const idx = Number(el.getAttribute("data-idx"));
+        if (state.openMails.has(idx)) state.openMails.delete(idx);
+        else state.openMails.add(idx);
+        render();
+      });
     });
   }
 
@@ -159,8 +191,8 @@ _JS = """
   window.ILVGMcpApp.init({
     appName: "ilvg-status-dashboard",
     onContextChange: updateHostInfo,
-    onToolInput: (args) => { if (args && typeof args === "object") { Object.assign(state, args); if (args.systemError !== undefined) state.systemError = String(args.systemError || ""); render(); } },
-    onToolResult: (data) => { if (data && typeof data === "object") { Object.assign(state, data); if (data.systemError !== undefined) state.systemError = String(data.systemError || ""); render(); } },
+    onToolInput: (args) => { if (args && typeof args === "object") { Object.assign(state, args); if (args.systemError !== undefined) state.systemError = String(args.systemError || ""); state.openMails.clear(); render(); } },
+    onToolResult: (data) => { if (data && typeof data === "object") { Object.assign(state, data); if (data.systemError !== undefined) state.systemError = String(data.systemError || ""); state.openMails.clear(); render(); } },
   });
 })();
 """

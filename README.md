@@ -5,11 +5,12 @@ MCP Server chuẩn Streamable HTTP (`mcp-streamable-1.0`) triển khai đặc t�
 ## Giao diện cung cấp
 | Tool | UI Resource URI | Chức năng |
 |---|---|---|
-| `ilvg_ticket_queue` | `ui://ilvg/ticket-queue.html` | Danh sách ticket SDP đang mở, lọc/tìm kiếm, mở link SDP, chọn nhiều ticket xử lý lô |
+| `ilvg_ticket_queue` | `ui://ilvg/ticket-queue.html` | Danh sách ticket SDP, 2 cột Trạng thái / Tình trạng ticket, phân trang JS + Xem tiếp, chọn nhiều xử lý lô |
 | `ilvg_permission_preview` | `ui://ilvg/permission-preview.html` | Xem trước phân quyền QTNS UAT, độ tin cậy phê duyệt, chỉnh work log/mail, xác nhận |
-| `ilvg_request_action_preview` | `ui://ilvg/request-action.html` | Hủy/cập nhật yêu cầu ILVG hoặc mở khóa công, tự chặn loại đơn cấm (1, 25, 8, 9, 14–16, 20–24) |
-| `ilvg_review_builder` | `ui://ilvg/review-builder.html` | Tạo/sửa kỳ, biểu mẫu (không cần viết JSON, kiểm tra tổng 100%) và đổi người đánh giá pool |
-| `ilvg_status_dashboard` | `ui://ilvg/status-dashboard.html` | Báo cáo kết quả xử lý lô ticket kèm bộ lọc trạng thái |
+| `ilvg_request_action_preview` | `ui://ilvg/request-action.html` | Hủy/cập nhật yêu cầu ILVG hoặc mở khóa công (gom nhóm theo ticket, nhân viên, giải trình từ/đến), chặn loại cấm |
+| `ilvg_review_builder` | `ui://ilvg/review-builder.html` | Tạo/sửa kỳ, biểu mẫu (tự kiểm tra 100%, không hiện JSON) và đổi người đánh giá pool có bảng Hiện tại → Mới |
+| `ilvg_mail_preview` | `ui://ilvg/mail-preview.html` | Xem, sửa tiêu đề/nội dung, chọn và xác nhận gửi mail cho requester |
+| `ilvg_status_dashboard` | `ui://ilvg/status-dashboard.html` | Báo cáo kết quả xử lý (hỗ trợ `DA_GUI_MAIL` và xem lại `mailBody`) |
 
 Tool nội bộ (`_meta.ui.visibility: ["app"]`): `ilvg_validate_request_action`, `ilvg_build_form_config`, `ilvg_list_templates`.
 

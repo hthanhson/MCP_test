@@ -3,9 +3,15 @@
 from .shared import build_mcp_app_html
 
 _CSS = """
-.cell-input { width: 100%; min-width: 72px; }
 .cell-input-sm { width: 82px; }
 .row-blocked { background: var(--err-bg) !important; }
+.group-banner td {
+  background: var(--bg-subtle) !important;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text);
+  padding: 6px 10px;
+}
 """
 
 _BODY = """
@@ -53,7 +59,25 @@ _JS = """
     requests: [],
     requestTypeLabels: {},
     validation: { valid: false, errors: [], warnings: [] },
+    submitted: false,
+    sending: false,
   };
+
+  function normCode(raw) {
+    return String(raw || "").trim().replace(/^#+/, "");
+  }
+
+  function rowTicketCode(r) {
+    return normCode(r.ticketCode || state.ticketCode);
+  }
+
+  function rowTicketId(r) {
+    return String(r.ticketId || (r.ticketCode ? "" : state.ticketId) || "").trim();
+  }
+
+  function hasPerRowTicket() {
+    return state.requests.some((r) => Boolean(normCode(r.ticketCode)));
+  }
 
   function renderValidation() {
     const box = document.getElementById("ra-validation-box");
@@ -74,24 +98,39 @@ _JS = """
       parts.push(`<div class="banner banner-ok">Đã kiểm tra: tất cả dòng hợp lệ, sẵn sàng để bạn xác nhận.</div>`);
     }
     box.innerHTML = parts.join("");
-    document.getElementById("ra-confirm").disabled = Boolean(state.systemError) || errs.length > 0 || state.requests.length === 0;
-    document.getElementById("ra-hint").textContent = allErrs.length
-      ? `${allErrs.length} lỗi — rê chuột vào icon cảnh báo góc trên phải để xem`
-      : `${state.requests.length} dòng hợp lệ`;
+    document.getElementById("ra-confirm").disabled =
+      state.submitted || state.sending || Boolean(state.systemError) || errs.length > 0 || state.requests.length === 0;
+    document.getElementById("ra-cancel").disabled = state.submitted || state.sending;
+    document.getElementById("ra-validate").disabled = state.submitted || state.sending;
+    document.getElementById("ra-hint").textContent = state.submitted
+      ? "Đã gửi xác nhận"
+      : (allErrs.length
+          ? `${allErrs.length} lỗi — rê chuột vào icon cảnh báo góc trên phải để xem`
+          : `${state.requests.length} dòng hợp lệ`);
+  }
+
+  function buildGroupHeader(tkCode, tkId, colSpan) {
+    const url = sdpTicketUrl(tkId, state.sdpBaseUrl);
+    const link = url
+      ? `<button type="button" class="link-btn ra-tk-open" data-url="${esc(url)}">#${esc(tkCode)}</button>`
+      : `#${esc(tkCode)}`;
+    return `<tr class="group-banner"><td colspan="${colSpan}">Ticket ${link}</td></tr>`;
   }
 
   function renderTable() {
     const isUnlock = state.mode === "mo_khoa_cong";
+    const grouped = hasPerRowTicket();
     document.getElementById("ra-title").textContent = isUnlock
       ? "Mở khóa giải trình công ILVG"
       : "Cập nhật / Hủy yêu cầu ILVG";
 
     const tkSpan = document.getElementById("ra-ticket-link");
-    if (state.ticketCode) {
+    if (!grouped && state.ticketCode) {
+      const code = normCode(state.ticketCode);
       const url = sdpTicketUrl(state.ticketId, state.sdpBaseUrl);
       tkSpan.innerHTML = url
-        ? `<button type="button" class="btn btn-sm btn-ghost" id="ra-open-tk">#${esc(state.ticketCode)} ↗</button>`
-        : `<span class="badge badge-neutral">#${esc(state.ticketCode)}</span>`;
+        ? `<button type="button" class="btn btn-sm btn-ghost" id="ra-open-tk">#${esc(code)} ↗</button>`
+        : `<span class="badge badge-neutral">#${esc(code)}</span>`;
       const ob = document.getElementById("ra-open-tk");
       if (ob) ob.addEventListener("click", () => openLink(url));
     } else {
@@ -109,14 +148,44 @@ _JS = """
     const thead = document.getElementById("ra-thead");
     const tbody = document.getElementById("ra-tbody");
 
+    // Preserve original index while grouping by ticketCode
+    const indexed = state.requests.map((r, i) => ({ r, i, tk: rowTicketCode(r), tkId: rowTicketId(r) }));
+    const groups = [];
+    if (grouped) {
+      const map = new Map();
+      indexed.forEach((entry) => {
+        const key = entry.tk || "(Chưa gắn ticket)";
+        if (!map.has(key)) {
+          const g = { key, tkId: entry.tkId, items: [] };
+          map.set(key, g);
+          groups.push(g);
+        }
+        map.get(key).items.push(entry);
+      });
+    } else {
+      groups.push({ key: "", tkId: "", items: indexed });
+    }
+
     if (isUnlock) {
-      thead.innerHTML = `<tr><th>Mã yêu cầu</th><th>Thao tác</th><th>Trạng thái hiện tại</th><th>Ghi chú</th></tr>`;
-      tbody.innerHTML = state.requests.map((r) => `<tr>
-        <td class="mono"><strong>${esc(r.requestId)}</strong></td>
-        <td><span class="badge badge-info">Mở khóa công</span></td>
-        <td>${esc(r.currentStatus || "Đã khóa công")}</td>
-        <td class="muted">${esc(r.warning || "-")}</td>
-      </tr>`).join("");
+      thead.innerHTML = `<tr><th>Mã yêu cầu</th><th>Nhân viên</th><th>Thao tác</th><th>Giải trình (từ → đến)</th><th>Trạng thái hiện tại</th><th>Ghi chú</th></tr>`;
+      const rowsHtml = [];
+      groups.forEach((g) => {
+        if (grouped) rowsHtml.push(buildGroupHeader(g.key, g.tkId, 6));
+        g.items.forEach(({ r }) => {
+          const explain = (r.explainFrom || r.explainTo)
+            ? `${esc(r.explainFrom || "-")} → ${esc(r.explainTo || "-")}`
+            : "-";
+          rowsHtml.push(`<tr>
+            <td class="mono"><strong>${esc(r.requestId)}</strong></td>
+            <td>${esc(r.employeeName || "-")}</td>
+            <td><span class="badge badge-info">Mở khóa công</span></td>
+            <td class="mono muted">${explain}</td>
+            <td>${esc(r.currentStatus || "Đã khóa công")}</td>
+            <td class="muted">${esc(r.warning || "-")}</td>
+          </tr>`);
+        });
+      });
+      tbody.innerHTML = rowsHtml.length ? rowsHtml.join("") : `<tr><td colspan="6" class="empty">Chưa có đơn nào.</td></tr>`;
     } else {
       thead.innerHTML = `<tr>
         <th>Mã yêu cầu</th>
@@ -126,45 +195,52 @@ _JS = """
         <th>Ngày mới (YYYYMMDD)</th>
         <th>Giờ mới (HHMMSS)</th>
       </tr>`;
-      tbody.innerHTML = state.requests.map((r, i) => {
-        const typeVal = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId);
-        const stVal = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId);
-        const isUnknownType = typeVal === "" || typeVal === "?";
-        const isBlocked = [1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25].includes(Number(typeVal));
-        const typeName = state.requestTypeLabels[typeVal] || r.requestTypeName || "";
-        return `<tr class="${isBlocked ? "row-blocked" : ""}">
-          <td>
-            <div class="mono"><strong>${esc(r.requestId)}</strong></div>
-            ${r.currentStatus ? `<div class="muted" style="font-size:11px">Hiện tại: ${esc(r.currentStatus)}</div>` : ""}
-          </td>
-          <td>
-            <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="requestTypeId" value="${esc(typeVal)}" placeholder="vd: 2" style="${isUnknownType ? "border-color:var(--warn-fg)" : ""}" />
-            ${typeName ? `<div class="muted" style="font-size:11px;margin-top:2px;max-width:170px">${esc(typeName)}</div>` : ""}
-          </td>
-          <td>
-            <select class="select input-sm ra-field" data-idx="${i}" data-key="action">
-              <option value="Hủy" ${String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Hủy</option>
-              <option value="Cập nhật" ${!String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Cập nhật</option>
-            </select>
-          </td>
-          <td>
-            <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="newProcessStatusId" value="${esc(stVal)}" placeholder="4=Hủy" />
-            ${r.newStatusLabel ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(r.newStatusLabel)}</div>` : ""}
-          </td>
-          <td>
-            <div style="display:flex;gap:4px">
-              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="startDate" value="${esc(r.startDate || "")}" placeholder="Từ" />
-              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="endDate" value="${esc(r.endDate || "")}" placeholder="Đến" />
-            </div>
-          </td>
-          <td>
-            <div style="display:flex;gap:4px">
-              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="startTime" value="${esc(r.startTime || "")}" placeholder="Từ" />
-              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="endTime" value="${esc(r.endTime || "")}" placeholder="Đến" />
-            </div>
-          </td>
-        </tr>`;
-      }).join("");
+      const rowsHtml = [];
+      groups.forEach((g) => {
+        if (grouped) rowsHtml.push(buildGroupHeader(g.key, g.tkId, 6));
+        g.items.forEach(({ r, i }) => {
+          const typeVal = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId);
+          const stVal = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId);
+          const isUnknownType = typeVal === "" || typeVal === "?";
+          const isBlocked = [1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25].includes(Number(typeVal));
+          const typeName = state.requestTypeLabels[typeVal] || r.requestTypeName || "";
+          const dis = state.submitted || state.sending ? "disabled" : "";
+          rowsHtml.push(`<tr class="${isBlocked ? "row-blocked" : ""}">
+            <td>
+              <div class="mono"><strong>${esc(r.requestId)}</strong></div>
+              ${r.employeeName ? `<div style="font-size:11.5px;margin-top:2px">${esc(r.employeeName)}</div>` : ""}
+              ${r.currentStatus ? `<div class="muted" style="font-size:11px">Hiện tại: ${esc(r.currentStatus)}</div>` : ""}
+            </td>
+            <td>
+              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="requestTypeId" value="${esc(typeVal)}" placeholder="vd: 2" style="${isUnknownType ? "border-color:var(--warn-fg)" : ""}" ${dis} />
+              ${typeName ? `<div class="muted" style="font-size:11px;margin-top:2px;max-width:170px">${esc(typeName)}</div>` : ""}
+            </td>
+            <td>
+              <select class="select input-sm ra-field" data-idx="${i}" data-key="action" ${dis}>
+                <option value="Hủy" ${String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Hủy</option>
+                <option value="Cập nhật" ${!String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Cập nhật</option>
+              </select>
+            </td>
+            <td>
+              <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="newProcessStatusId" value="${esc(stVal)}" placeholder="4=Hủy" ${dis} />
+              ${r.newStatusLabel ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(r.newStatusLabel)}</div>` : ""}
+            </td>
+            <td>
+              <div style="display:flex;gap:4px">
+                <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="startDate" value="${esc(r.startDate || "")}" placeholder="Từ" ${dis} />
+                <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="endDate" value="${esc(r.endDate || "")}" placeholder="Đến" ${dis} />
+              </div>
+            </td>
+            <td>
+              <div style="display:flex;gap:4px">
+                <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="startTime" value="${esc(r.startTime || "")}" placeholder="Từ" ${dis} />
+                <input type="text" class="input input-sm cell-input-sm ra-field" data-idx="${i}" data-key="endTime" value="${esc(r.endTime || "")}" placeholder="Đến" ${dis} />
+              </div>
+            </td>
+          </tr>`);
+        });
+      });
+      tbody.innerHTML = rowsHtml.length ? rowsHtml.join("") : `<tr><td colspan="6" class="empty">Chưa có đơn nào.</td></tr>`;
 
       tbody.querySelectorAll(".ra-field").forEach((el) => {
         el.addEventListener("change", (ev) => {
@@ -179,6 +255,10 @@ _JS = """
         });
       });
     }
+
+    tbody.querySelectorAll(".ra-tk-open").forEach((el) => {
+      el.addEventListener("click", () => openLink(el.getAttribute("data-url")));
+    });
     renderValidation();
   }
 
@@ -211,7 +291,11 @@ _JS = """
     if (data.summary !== undefined) state.summary = data.summary;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
-    if (Array.isArray(data.requests)) state.requests = data.requests.map((r) => Object.assign({}, r));
+    if (Array.isArray(data.requests)) {
+      state.requests = data.requests.map((r) => Object.assign({}, r));
+      state.submitted = false;
+      state.sending = false;
+    }
     if (data.requestTypeLabels) state.requestTypeLabels = data.requestTypeLabels;
     if (data.validation) state.validation = data.validation;
     renderTable();
@@ -220,27 +304,39 @@ _JS = """
   document.getElementById("ra-validate").addEventListener("click", runValidation);
 
   document.getElementById("ra-confirm").addEventListener("click", async () => {
+    if (state.submitted || state.sending) return;
     await runValidation();
-    if (!state.validation || !state.validation.valid) return;
+    if (!state.validation || !state.validation.valid || state.systemError) return;
+    state.sending = true;
+    renderTable();
+
     const isUnlock = state.mode === "mo_khoa_cong";
     const summaryRows = state.requests.map((r) => {
-      if (isUnlock) return `mở khóa công đơn ${r.requestId}`;
+      const tk = rowTicketCode(r);
+      const tkPart = tk ? `ticket #${tk}, ` : "";
+      if (isUnlock) return `mở khóa công đơn ${r.requestId}` + (tk ? ` (ticket #${tk})` : "");
       const dates = (r.startDate || r.endDate) ? `, ngày ${r.startDate || "-"} → ${r.endDate || "-"}` : "";
       const times = (r.startTime || r.endTime) ? `, giờ ${r.startTime || "-"} → ${r.endTime || "-"}` : "";
-      return `${r.action || "Hủy"} đơn ${r.requestId} (loại ${r.requestTypeId}, trạng thái ${r.newProcessStatusId}${dates}${times})`;
+      return `${r.action || "Hủy"} đơn ${r.requestId} (${tkPart}loại ${r.requestTypeId}, trạng thái ${r.newProcessStatusId}${dates}${times})`;
     });
     await updateModelContext(
-      `Technician đã xác nhận ${isUnlock ? "mở khóa công" : "cập nhật/hủy yêu cầu ILVG"}` +
-        (state.ticketCode ? ` cho ticket #${state.ticketCode}` : ""),
-      { confirmed: true, mode: state.mode, ticketCode: state.ticketCode, requests: state.requests }
+      `Technician đã xác nhận ${isUnlock ? "mở khóa công" : "cập nhật/hủy yêu cầu ILVG"}`,
+      { confirmed: true, mode: state.mode, ticketCode: normCode(state.ticketCode), requests: state.requests }
     );
-    await sendMessage(
-      `Đồng ý thực hiện${state.ticketCode ? ` cho ticket #${state.ticketCode}` : ""}: ${summaryRows.join("; ")}.`
-    );
+    const ok = await sendMessage(`Đồng ý thực hiện: ${summaryRows.join("; ")}.`);
+    state.sending = false;
+    if (ok) state.submitted = true;
+    renderTable();
   });
 
   document.getElementById("ra-cancel").addEventListener("click", async () => {
-    await sendMessage("Chưa thực hiện thao tác yêu cầu ILVG này, mình muốn xem lại.");
+    if (state.submitted || state.sending) return;
+    state.sending = true;
+    renderTable();
+    const ok = await sendMessage("Chưa thực hiện thao tác yêu cầu ILVG này, mình muốn xem lại.");
+    state.sending = false;
+    if (ok) state.submitted = true;
+    renderTable();
   });
 
   window.ILVGMcpApp.init({

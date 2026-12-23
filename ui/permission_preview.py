@@ -61,7 +61,7 @@ _JS = """
     KHONG_DAT: { label: "Không đạt", cls: "badge-err" },
   };
 
-  let state = { tickets: [], sdpBaseUrl: "", systemError: "", included: new Set(), worklogs: {}, sendEmails: {} };
+  let state = { tickets: [], sdpBaseUrl: "", systemError: "", included: new Set(), worklogs: {}, sendEmails: {}, submitted: false, sending: false };
 
   function syncErrorIcon() {
     const errs = [];
@@ -173,8 +173,11 @@ _JS = """
     }).join("");
 
     const incCount = state.included.size;
-    document.getElementById("pp-summary").textContent = `Đã chọn xác nhận ${incCount}/${state.tickets.length} ticket`;
-    document.getElementById("pp-confirm").disabled = incCount === 0;
+    document.getElementById("pp-summary").textContent = state.submitted
+      ? `Đã gửi xác nhận cho ${incCount}/${state.tickets.length} ticket`
+      : `Đã chọn xác nhận ${incCount}/${state.tickets.length} ticket`;
+    document.getElementById("pp-confirm").disabled = incCount === 0 || state.submitted || state.sending;
+    document.getElementById("pp-cancel").disabled = state.submitted || state.sending;
 
     wrap.querySelectorAll(".pp-inc").forEach((el) => {
       el.addEventListener("change", (ev) => {
@@ -205,6 +208,8 @@ _JS = """
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
     if (Array.isArray(data.tickets)) {
       state.tickets = data.tickets;
+      state.submitted = false;
+      state.sending = false;
       state.included = new Set();
       state.worklogs = {};
       state.sendEmails = {};
@@ -221,6 +226,7 @@ _JS = """
   }
 
   document.getElementById("pp-confirm").addEventListener("click", async () => {
+    if (state.submitted || state.sending) return;
     const selectedTickets = state.tickets
       .filter((t) => state.included.has(String(t.ticketCode || "")))
       .map((t) => {
@@ -233,6 +239,8 @@ _JS = """
         };
       });
     if (!selectedTickets.length) return;
+    state.sending = true;
+    render();
     const note = document.getElementById("pp-note").value.trim();
     const lines = selectedTickets.map((t) => {
       const mailTxt = t.sendEmail ? "gửi mail" : "không gửi mail";
@@ -243,14 +251,23 @@ _JS = """
       `Technician đã xác nhận thực hiện phân quyền cho: ${lines.join("; ")}`,
       { confirmed: true, tickets: selectedTickets, note }
     );
-    await sendMessage(
+    const ok = await sendMessage(
       `Đồng ý thực hiện kế hoạch phân quyền cho: ${lines.join(", ")}.` + (note ? ` Ghi chú: ${note}` : "")
     );
+    state.sending = false;
+    if (ok) state.submitted = true;
+    render();
   });
 
   document.getElementById("pp-cancel").addEventListener("click", async () => {
+    if (state.submitted || state.sending) return;
+    state.sending = true;
+    render();
     const note = document.getElementById("pp-note").value.trim();
-    await sendMessage(note ? `Chưa thực hiện, cần sửa: ${note}` : "Hủy kế hoạch này, mình muốn chỉnh lại.");
+    const ok = await sendMessage(note ? `Chưa thực hiện, cần sửa: ${note}` : "Hủy kế hoạch này, mình muốn chỉnh lại.");
+    state.sending = false;
+    if (ok) state.submitted = true;
+    render();
   });
 
   window.ILVGMcpApp.init({

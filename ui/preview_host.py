@@ -64,7 +64,8 @@ def render_preview_host() -> str:
         <option value="ilvg_permission_preview">2. Xem trước phân quyền QTNS (ilvg_permission_preview)</option>
         <option value="ilvg_request_action_preview">3. Xử lý đơn ILVG (ilvg_request_action_preview)</option>
         <option value="ilvg_review_builder">4. Kỳ, Biểu mẫu &amp; Pool KPI (ilvg_review_builder)</option>
-        <option value="ilvg_status_dashboard">5. Báo cáo kết quả (ilvg_status_dashboard)</option>
+        <option value="ilvg_mail_preview">5. Xem &amp; gửi mail requester (ilvg_mail_preview)</option>
+        <option value="ilvg_status_dashboard">6. Báo cáo kết quả (ilvg_status_dashboard)</option>
       </select>
       <button type="button" class="primary" id="btn-load">Chạy Tool &amp; Render UI</button>
       <button type="button" id="btn-theme">Dark Mode</button>
@@ -96,6 +97,7 @@ def render_preview_host() -> str:
       ilvg_permission_preview: { tickets: [] },
       ilvg_request_action_preview: { mode: "cap_nhat_yeu_cau", requests: [] },
       ilvg_review_builder: { mode: "create_form" },
+      ilvg_mail_preview: { title: "Mail chờ gửi cho requester", mails: [] },
       ilvg_status_dashboard: { title: "Kết quả xử lý ILVG", results: [] },
     };
 

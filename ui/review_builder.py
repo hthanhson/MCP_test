@@ -23,6 +23,7 @@ _CSS = """
 }
 .org-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .weight-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-weight: 600; }
+.diff-changed { background: var(--accent-soft) !important; }
 """
 
 _BODY = """
@@ -61,6 +62,11 @@ _BODY = """
 _JS = """
 (function () {
   const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
+  const ROLE_LABELS = {
+    nguoi_danh_gia: "Người đánh giá (QLTT)",
+    nguoi_phe_duyet: "Người phê duyệt (CBLĐ)",
+    nguoi_uy_quyen: "Người được ủy quyền",
+  };
   let state = {
     mode: "create_form",
     ticketCode: "",
@@ -77,6 +83,7 @@ _JS = """
       { code: "360NF_WEIGHT", name: "360 - Tỷ trọng" },
     ],
     warnings: [],
+    current: {},
     form: {
       id: "",
       name: "",
@@ -84,28 +91,36 @@ _JS = """
       checkPhaseId: "",
       formType: "360NF",
       reviewStreamCode: "360NF_WEIGHT",
-      year: new Date().getFullYear(),
+      year: String(new Date().getFullYear()),
       startDate: "",
       endDate: "",
+      quarterStartDate: "",
+      quarterEndDate: "",
       isQuarterly: false,
       status: "",
       orgIds: [],
       simpleConfigs: [{ weight: "N/A", vi: "Không áp dụng", en: "Not applicable" }],
       groups: [],
       poolId: "",
+      poolName: "",
       employeeId: "",
+      employeeName: "",
       role: "nguoi_danh_gia",
       newPersonId: "",
-      currentPersonLabel: "",
+      newPersonName: "",
     },
     lastValidation: null,
+    submitted: false,
+    sending: false,
   };
 
   function invalidatePreview() {
     state.lastValidation = null;
-    document.getElementById("rb-confirm").disabled = true;
-    document.getElementById("rb-preview-area").innerHTML = "";
-    document.getElementById("rb-status").textContent = "Đã chỉnh sửa — bấm Kiểm tra & Xem trước";
+    if (!state.submitted && !state.sending) {
+      document.getElementById("rb-confirm").disabled = true;
+      document.getElementById("rb-preview-area").innerHTML = "";
+      document.getElementById("rb-status").textContent = "Đã chỉnh sửa — bấm Kiểm tra & Xem trước";
+    }
   }
 
   function sumWeights(arr, key) {
@@ -113,6 +128,28 @@ _JS = """
       const n = Number(String(it[key] ?? "").replace(",", "."));
       return acc + (Number.isFinite(n) ? n : 0);
     }, 0);
+  }
+
+  function curVal(key) {
+    const v = state.current && state.current[key];
+    return v !== undefined && v !== null && String(v).trim() !== "" ? String(v).trim() : "";
+  }
+
+  function fmtCur(val) {
+    return val ? esc(val) : `<span class="muted">chưa có</span>`;
+  }
+
+  function fmtPerson(name, id) {
+    const n = String(name || "").trim();
+    const code = String(id || "").trim();
+    if (n && code) return `${n} (${code})`;
+    return n || code || "";
+  }
+
+  function statusLabel(st) {
+    if (st === "bat") return "Bật";
+    if (st === "tat") return "Tắt";
+    return st || "";
   }
 
   function renderTabs() {
@@ -153,6 +190,15 @@ _JS = """
     }).join("")}</div>`;
   }
 
+  function renderDiffRow(label, currentStr, newVal, inputHtml, extraNote) {
+    const changed = Boolean(String(newVal || "").trim()) && String(newVal).trim() !== String(currentStr || "").trim();
+    return `<tr class="${changed ? "diff-changed" : ""}">
+      <td><strong>${esc(label)}</strong>${changed ? ` <span class="badge badge-info">Đang đổi</span>` : ""}</td>
+      <td>${fmtCur(currentStr)}</td>
+      <td>${inputHtml}${extraNote ? `<div class="muted" style="font-size:11px;margin-top:2px">${extraNote}</div>` : ""}</td>
+    </tr>`;
+  }
+
   function renderForm() {
     const tkSpan = document.getElementById("rb-ticket-link");
     if (state.ticketCode) {
@@ -166,39 +212,51 @@ _JS = """
 
     const f = state.form;
     const area = document.getElementById("rb-form-area");
+    const dis = state.submitted || state.sending ? "disabled" : "";
 
     if (state.mode === "switch_pool") {
-      area.innerHTML = `<div class="card"><div class="grid-2">
-        <div class="field"><label>ID Pool đánh giá</label><input class="input rb-inp" data-key="poolId" value="${esc(f.poolId)}" placeholder="vd: 102" /></div>
-        <div class="field"><label>Mã nhân viên được đánh giá (uid)</label><input class="input rb-inp" data-key="employeeId" value="${esc(f.employeeId)}" placeholder="vd: VG012345" /></div>
-        <div class="field"><label>Vai trò cần đổi</label>
-          <select class="select rb-inp" data-key="role">
-            <option value="nguoi_danh_gia" ${f.role === "nguoi_danh_gia" ? "selected" : ""}>Người đánh giá (QLTT)</option>
-            <option value="nguoi_phe_duyet" ${f.role === "nguoi_phe_duyet" ? "selected" : ""}>Người phê duyệt (CBLĐ)</option>
-            <option value="nguoi_uy_quyen" ${f.role === "nguoi_uy_quyen" ? "selected" : ""}>Người được ủy quyền (để trống người mới = bỏ)</option>
-          </select>
-        </div>
-        <div class="field"><label>Mã nhân viên người mới (uid)</label><input class="input rb-inp" data-key="newPersonId" value="${esc(f.newPersonId)}" placeholder="vd: VG098765" /></div>
-      </div></div>`;
-      bindCommonInputs();
-      return;
-    }
-
-    if (state.mode === "create_phase") {
+      const curHolder = fmtPerson(curVal("personName"), curVal("personId"));
+      const newHolder = fmtPerson(f.newPersonName, f.newPersonId);
+      const isRevokeDelegate = f.role === "nguoi_uy_quyen" && !String(f.newPersonId || "").trim();
+      const poolText = fmtPerson(f.poolName, f.poolId ? "#" + f.poolId : "");
+      const empText = fmtPerson(f.employeeName, f.employeeId);
       area.innerHTML = `<div class="card">
-        <div class="grid-2">
-          <div class="field"><label>Tên kỳ đánh giá</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Kỳ đánh giá Q1/2027" /></div>
-          <div class="field"><label>Đánh giá theo quý?</label>
-            <select class="select" id="f-quarterly">
-              <option value="false" ${!f.isQuarterly ? "selected" : ""}>Không</option>
-              <option value="true" ${f.isQuarterly ? "selected" : ""}>Có</option>
+        <div class="grid-3" style="margin-bottom:10px">
+          <div class="field"><label>Pool đánh giá</label>
+            <input class="input rb-inp" data-key="poolId" value="${esc(f.poolId)}" placeholder="ID pool (vd: 102)" ${dis} />
+            ${poolText ? `<span class="muted" style="font-size:11px">${esc(poolText)}</span>` : ""}
+          </div>
+          <div class="field"><label>Nhân viên được đánh giá (uid)</label>
+            <input class="input rb-inp" data-key="employeeId" value="${esc(f.employeeId)}" placeholder="vd: VG012345" ${dis} />
+            ${empText ? `<span class="muted" style="font-size:11px">${esc(empText)}</span>` : ""}
+          </div>
+          <div class="field"><label>Vai trò cần đổi</label>
+            <select class="select rb-inp" data-key="role" ${dis}>
+              <option value="nguoi_danh_gia" ${f.role === "nguoi_danh_gia" ? "selected" : ""}>Người đánh giá (QLTT)</option>
+              <option value="nguoi_phe_duyet" ${f.role === "nguoi_phe_duyet" ? "selected" : ""}>Người phê duyệt (CBLĐ)</option>
+              <option value="nguoi_uy_quyen" ${f.role === "nguoi_uy_quyen" ? "selected" : ""}>Người được ủy quyền</option>
             </select>
           </div>
-          <div class="field"><label>Ngày bắt đầu (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" /></div>
-          <div class="field"><label>Ngày kết thúc (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" /></div>
         </div>
-        <div class="field" style="margin-top:10px"><label>Đơn vị cấp 2 áp dụng</label>${renderOrgSelector()}</div>
-        <div class="field" style="margin-top:10px"><label>Mô tả (tùy chọn)</label><textarea class="textarea rb-inp" data-key="description">${esc(f.description)}</textarea></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mục</th><th>Hiện tại</th><th>Mới</th></tr></thead>
+            <tbody>
+              <tr class="${(isRevokeDelegate && curHolder) || (f.newPersonId && f.newPersonId !== curVal("personId")) ? "diff-changed" : ""}">
+                <td><strong>${esc(ROLE_LABELS[f.role] || f.role)}</strong></td>
+                <td>${fmtCur(curHolder)}</td>
+                <td>
+                  <input class="input input-sm rb-inp" data-key="newPersonId" value="${esc(f.newPersonId)}" placeholder="${f.role === "nguoi_uy_quyen" ? "Để trống = bỏ ủy quyền" : "Mã nhân viên mới (uid)"}" style="width:100%" ${dis} />
+                  <div style="font-size:11px;margin-top:3px" class="${isRevokeDelegate ? "" : "muted"}">
+                    ${isRevokeDelegate
+                      ? `<span class="badge badge-warn">Bỏ ủy quyền</span>`
+                      : (newHolder ? `Sẽ đổi thành: <strong>${esc(newHolder)}</strong>` : "Nhập mã NV người mới")}
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>`;
       bindCommonInputs();
       return;
@@ -206,21 +264,64 @@ _JS = """
 
     if (state.mode === "edit_phase" || state.mode === "edit_form") {
       const noun = state.mode === "edit_phase" ? "kỳ đánh giá" : "biểu mẫu";
+      const curSt = statusLabel(curVal("status"));
+      const curOrgs = curVal("orgIds");
+      const newOrgsStr = (f.orgIds || []).join(",");
+      const rows = [
+        renderDiffRow("Tên", curVal("name"), f.name, `<input class="input input-sm rb-inp" data-key="name" value="${esc(f.name)}" placeholder="Để trống = giữ nguyên" style="width:100%" ${dis} />`),
+        renderDiffRow("Mô tả", curVal("description"), f.description, `<input class="input input-sm rb-inp" data-key="description" value="${esc(f.description)}" placeholder="Để trống = giữ nguyên" style="width:100%" ${dis} />`),
+        renderDiffRow("Ngày bắt đầu", curVal("startDate"), f.startDate, `<input type="date" class="input input-sm rb-inp" data-key="startDate" value="${esc(f.startDate)}" ${dis} />`),
+        renderDiffRow("Ngày kết thúc (gia hạn)", curVal("endDate"), f.endDate, `<input type="date" class="input input-sm rb-inp" data-key="endDate" value="${esc(f.endDate)}" ${dis} />`),
+        renderDiffRow(
+          "Trạng thái",
+          curSt,
+          f.status,
+          `<select class="select input-sm rb-inp" data-key="status" ${dis}>
+            <option value="" ${!f.status ? "selected" : ""}>Giữ nguyên</option>
+            <option value="bat" ${f.status === "bat" ? "selected" : ""}>Bật (kích hoạt)</option>
+            <option value="tat" ${f.status === "tat" ? "selected" : ""}>Tắt (vô hiệu hóa)</option>
+          </select>`,
+          "QTNS không có API xóa: xin xóa sẽ chuyển sang Tắt."
+        ),
+      ];
+      if (state.mode === "edit_phase") {
+        rows.push(
+          renderDiffRow("Đơn vị cấp 2 (orgIds)", curOrgs, newOrgsStr, `<input class="input input-sm" id="f-orgids-text" value="${esc(newOrgsStr)}" placeholder="ID nối dấu phẩy (trống = giữ nguyên)" style="width:100%" ${dis} />`),
+          renderDiffRow("Bắt đầu quý", curVal("quarterStartDate"), f.quarterStartDate, `<input type="date" class="input input-sm rb-inp" data-key="quarterStartDate" value="${esc(f.quarterStartDate)}" ${dis} />`),
+          renderDiffRow("Kết thúc quý", curVal("quarterEndDate"), f.quarterEndDate, `<input type="date" class="input input-sm rb-inp" data-key="quarterEndDate" value="${esc(f.quarterEndDate)}" ${dis} />`)
+        );
+      }
+      area.innerHTML = `<div class="card">
+        <div class="field" style="max-width:220px;margin-bottom:10px">
+          <label>ID ${noun}</label>
+          <input class="input input-sm rb-inp" data-key="id" value="${esc(f.id)}" placeholder="Lấy từ danh sách ${noun}" ${dis} />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mục</th><th>Hiện tại</th><th>Mới (để trống = giữ nguyên)</th></tr></thead>
+            <tbody>${rows.join("")}</tbody>
+          </table>
+        </div>
+      </div>`;
+      bindCommonInputs();
+      return;
+    }
+
+    if (state.mode === "create_phase") {
       area.innerHTML = `<div class="card">
         <div class="grid-2">
-          <div class="field"><label>ID ${noun}</label><input class="input rb-inp" data-key="id" value="${esc(f.id)}" placeholder="Lấy từ danh sách ${noun}" /></div>
-          <div class="field"><label>Trạng thái (QTNS không xóa được, sẽ tắt)</label>
-            <select class="select rb-inp" data-key="status">
-              <option value="" ${!f.status ? "selected" : ""}>Giữ nguyên</option>
-              <option value="bat" ${f.status === "bat" ? "selected" : ""}>Bật (kích hoạt)</option>
-              <option value="tat" ${f.status === "tat" ? "selected" : ""}>Tắt (vô hiệu hóa)</option>
+          <div class="field"><label>Tên kỳ đánh giá</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Kỳ đánh giá Q1/2027" ${dis} /></div>
+          <div class="field"><label>Đánh giá theo quý?</label>
+            <select class="select" id="f-quarterly" ${dis}>
+              <option value="false" ${!f.isQuarterly ? "selected" : ""}>Không</option>
+              <option value="true" ${f.isQuarterly ? "selected" : ""}>Có</option>
             </select>
           </div>
-          <div class="field"><label>Tên mới (để trống = giữ nguyên)</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" /></div>
-          <div class="field"><label>Mô tả mới (để trống = giữ nguyên)</label><input class="input rb-inp" data-key="description" value="${esc(f.description)}" /></div>
-          <div class="field"><label>Ngày bắt đầu mới</label><input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" /></div>
-          <div class="field"><label>Ngày kết thúc mới (gia hạn)</label><input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" /></div>
+          <div class="field"><label>Ngày bắt đầu (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" ${dis} /></div>
+          <div class="field"><label>Ngày kết thúc (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" ${dis} /></div>
         </div>
+        <div class="field" style="margin-top:10px"><label>Đơn vị cấp 2 áp dụng</label>${renderOrgSelector()}</div>
+        <div class="field" style="margin-top:10px"><label>Mô tả (tùy chọn)</label><textarea class="textarea rb-inp" data-key="description" ${dis}>${esc(f.description)}</textarea></div>
       </div>`;
       bindCommonInputs();
       return;
@@ -239,13 +340,13 @@ _JS = """
       configHtml = `<div class="banner banner-info" style="margin-top:8px">Loại OFF không cần cấu hình đầu mục hay thang điểm.</div>`;
     } else if (f.formType === "360NF" && f.reviewStreamCode === "360NF") {
       configHtml = `<div class="group-card">
-        <div class="group-head"><strong>Thang điểm 360NF</strong><button type="button" class="btn btn-sm" id="rb-add-simple">+ Thêm mức điểm</button></div>
+        <div class="group-head"><strong>Thang điểm 360NF</strong><button type="button" class="btn btn-sm" id="rb-add-simple" ${dis}>+ Thêm mức điểm</button></div>
         <div class="sub-list">${(f.simpleConfigs || []).map((c, ci) =>
           `<div class="sub-row">
-            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="vi" value="${esc(c.vi)}" placeholder="Nội dung tiếng Việt" />
-            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="en" value="${esc(c.en)}" placeholder="Nội dung tiếng Anh" />
-            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="weight" value="${esc(c.weight)}" placeholder="Điểm" />
-            <button type="button" class="btn btn-sm btn-danger rb-del-simple" data-ci="${ci}">×</button>
+            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="vi" value="${esc(c.vi)}" placeholder="Nội dung tiếng Việt" ${dis} />
+            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="en" value="${esc(c.en)}" placeholder="Nội dung tiếng Anh" ${dis} />
+            <input class="input input-sm rb-simple" data-ci="${ci}" data-k="weight" value="${esc(c.weight)}" placeholder="Điểm" ${dis} />
+            <button type="button" class="btn btn-sm btn-danger rb-del-simple" data-ci="${ci}" ${dis}>×</button>
           </div>`
         ).join("")}</div>
       </div>`;
@@ -259,7 +360,7 @@ _JS = """
             <span>Đầu mục lớn — Tổng tỷ trọng: <span style="color:${gOk ? "var(--ok-fg)" : "var(--err-fg)"}">${Number(gTotal.toFixed(4))}%</span> / 100%</span>
             <div class="meter ${gOk ? "" : "err"}" style="width:120px"><span style="width:${Math.min(100, Math.max(0, gTotal))}%"></span></div>
           </div>
-          <button type="button" class="btn btn-sm" id="rb-add-group">+ Thêm đầu mục lớn</button>
+          <button type="button" class="btn btn-sm" id="rb-add-group" ${dis}>+ Thêm đầu mục lớn</button>
         </div>
         ${(f.groups || []).map((g, gi) => {
           const tTotal = is360W ? sumWeights(g.targets, "weight") : null;
@@ -267,38 +368,38 @@ _JS = """
           return `<div class="group-card">
             <div class="group-head">
               <strong>Đầu mục #${gi + 1}</strong>
-              <button type="button" class="btn btn-sm btn-danger rb-del-group" data-gi="${gi}">Xóa đầu mục</button>
+              <button type="button" class="btn btn-sm btn-danger rb-del-group" data-gi="${gi}" ${dis}>Xóa đầu mục</button>
             </div>
             <div class="grid-3">
-              <div class="field"><label>Tên (Việt)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="nameVi" value="${esc(g.nameVi)}" /></div>
-              <div class="field"><label>Tên (Anh)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="nameEn" value="${esc(g.nameEn)}" /></div>
-              <div class="field"><label>Tỷ trọng (%)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="groupWeight" value="${esc(g.groupWeight)}" /></div>
+              <div class="field"><label>Tên (Việt)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="nameVi" value="${esc(g.nameVi)}" ${dis} /></div>
+              <div class="field"><label>Tên (Anh)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="nameEn" value="${esc(g.nameEn)}" ${dis} /></div>
+              <div class="field"><label>Tỷ trọng (%)</label><input class="input input-sm rb-g" data-gi="${gi}" data-k="groupWeight" value="${esc(g.groupWeight)}" ${dis} /></div>
             </div>
             <div style="margin-top:8px">
               <div class="group-head" style="margin-bottom:4px">
                 <span class="muted" style="font-size:11.5px;font-weight:600">Thang điểm (${(g.configs || []).length} mức)</span>
-                <button type="button" class="btn btn-sm rb-add-cfg" data-gi="${gi}">+ Mức điểm</button>
+                <button type="button" class="btn btn-sm rb-add-cfg" data-gi="${gi}" ${dis}>+ Mức điểm</button>
               </div>
               <div class="sub-list">${(g.configs || []).map((c, ci) =>
                 `<div class="sub-row">
-                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="vi" value="${esc(c.vi)}" placeholder="Mô tả Việt" />
-                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="en" value="${esc(c.en)}" placeholder="Mô tả Anh" />
-                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="weight" value="${esc(c.weight)}" placeholder="Điểm" />
-                  <button type="button" class="btn btn-sm btn-danger rb-del-cfg" data-gi="${gi}" data-ci="${ci}">×</button>
+                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="vi" value="${esc(c.vi)}" placeholder="Mô tả Việt" ${dis} />
+                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="en" value="${esc(c.en)}" placeholder="Mô tả Anh" ${dis} />
+                  <input class="input input-sm rb-cfg" data-gi="${gi}" data-ci="${ci}" data-k="weight" value="${esc(c.weight)}" placeholder="Điểm" ${dis} />
+                  <button type="button" class="btn btn-sm btn-danger rb-del-cfg" data-gi="${gi}" data-ci="${ci}" ${dis}>×</button>
                 </div>`
               ).join("")}</div>
             </div>
             ${is360W ? `<div style="margin-top:8px">
               <div class="group-head" style="margin-bottom:4px">
                 <span class="muted" style="font-size:11.5px;font-weight:600">Tiêu chí — Tổng trọng số: <span style="color:${tOk ? "var(--ok-fg)" : "var(--err-fg)"}">${Number((tTotal || 0).toFixed(4))}%</span> / 100%</span>
-                <button type="button" class="btn btn-sm rb-add-tgt" data-gi="${gi}">+ Tiêu chí</button>
+                <button type="button" class="btn btn-sm rb-add-tgt" data-gi="${gi}" ${dis}>+ Tiêu chí</button>
               </div>
               <div class="sub-list">${(g.targets || []).map((t, ti) =>
                 `<div class="sub-row">
-                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="nameVi" value="${esc(t.nameVi)}" placeholder="Tiêu chí Việt" />
-                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="nameEn" value="${esc(t.nameEn)}" placeholder="Tiêu chí Anh" />
-                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="weight" value="${esc(t.weight)}" placeholder="%" />
-                  <button type="button" class="btn btn-sm btn-danger rb-del-tgt" data-gi="${gi}" data-ti="${ti}">×</button>
+                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="nameVi" value="${esc(t.nameVi)}" placeholder="Tiêu chí Việt" ${dis} />
+                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="nameEn" value="${esc(t.nameEn)}" placeholder="Tiêu chí Anh" ${dis} />
+                  <input class="input input-sm rb-tgt" data-gi="${gi}" data-ti="${ti}" data-k="weight" value="${esc(t.weight)}" placeholder="%" ${dis} />
+                  <button type="button" class="btn btn-sm btn-danger rb-del-tgt" data-gi="${gi}" data-ti="${ti}" ${dis}>×</button>
                 </div>`
               ).join("")}</div>
             </div>` : ""}
@@ -309,14 +410,14 @@ _JS = """
 
     area.innerHTML = `<div class="card">
       <div class="grid-2">
-        <div class="field"><label>Tên biểu mẫu</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Biểu mẫu 360 KPI Q1/2027" /></div>
+        <div class="field"><label>Tên biểu mẫu</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Biểu mẫu 360 KPI Q1/2027" ${dis} /></div>
         <div class="field"><label>Kỳ đánh giá</label>
           ${state.checkPhases.length
-            ? `<select class="select rb-inp" data-key="checkPhaseId"><option value="">-- Chọn kỳ --</option>${phaseOpts}</select>`
-            : `<input class="input rb-inp" data-key="checkPhaseId" value="${esc(f.checkPhaseId)}" placeholder="ID kỳ đánh giá" />`}
+            ? `<select class="select rb-inp" data-key="checkPhaseId" ${dis}><option value="">-- Chọn kỳ --</option>${phaseOpts}</select>`
+            : `<input class="input rb-inp" data-key="checkPhaseId" value="${esc(f.checkPhaseId)}" placeholder="ID kỳ đánh giá" ${dis} />`}
         </div>
         <div class="field"><label>Loại biểu mẫu</label>
-          <select class="select" id="f-formtype">
+          <select class="select" id="f-formtype" ${dis}>
             <option value="OFF" ${f.formType === "OFF" ? "selected" : ""}>OFF</option>
             <option value="NV" ${f.formType === "NV" ? "selected" : ""}>NV</option>
             <option value="LD" ${f.formType === "LD" ? "selected" : ""}>LD</option>
@@ -324,13 +425,13 @@ _JS = """
           </select>
         </div>
         <div class="field"><label>Luồng đánh giá</label>
-          <select class="select" id="f-stream">${streamOpts}</select>
+          <select class="select" id="f-stream" ${dis}>${streamOpts}</select>
         </div>
-        <div class="field"><label>Năm</label><input type="number" class="input rb-inp" data-key="year" value="${esc(f.year)}" /></div>
+        <div class="field"><label>Năm</label><input type="text" class="input rb-inp" data-key="year" value="${esc(f.year)}" placeholder="vd: 2027" ${dis} /></div>
         <div class="field"><label>Thời gian (bắt đầu → kết thúc)</label>
           <div style="display:flex;gap:6px">
-            <input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" style="flex:1" />
-            <input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" style="flex:1" />
+            <input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" style="flex:1" ${dis} />
+            <input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" style="flex:1" ${dis} />
           </div>
         </div>
       </div>
@@ -394,8 +495,13 @@ _JS = """
     const area = document.getElementById("rb-form-area");
     area.querySelectorAll(".rb-inp").forEach((el) => {
       el.addEventListener("change", (ev) => {
-        state.form[ev.target.dataset.key] = ev.target.value;
+        const key = ev.target.dataset.key;
+        state.form[key] = ev.target.value;
+        if (key === "newPersonId") state.form.newPersonName = "";
         invalidatePreview();
+        if (state.mode === "edit_phase" || state.mode === "edit_form" || state.mode === "switch_pool") {
+          renderForm();
+        }
       });
     });
     const fq = document.getElementById("f-quarterly");
@@ -404,6 +510,7 @@ _JS = """
     if (fo) fo.addEventListener("change", (ev) => {
       state.form.orgIds = ev.target.value.split(",").map((s) => s.trim()).filter(Boolean);
       invalidatePreview();
+      if (state.mode === "edit_phase") renderForm();
     });
     area.querySelectorAll(".org-chip").forEach((el) => el.addEventListener("click", (ev) => {
       const id = ev.currentTarget.dataset.org;
@@ -416,11 +523,14 @@ _JS = """
   }
 
   async function validateAndPreview() {
+    if (state.submitted || state.sending) return;
     const f = state.form;
     const phase = state.checkPhases.find((p) => String(p.id) === String(f.checkPhaseId));
     const payload = Object.assign({ mode: state.mode }, f, {
       year: String(f.year ?? "").trim(),
       orgIds: Array.isArray(f.orgIds) ? f.orgIds.join(",") : String(f.orgIds || ""),
+      quarterStartDate: String(f.quarterStartDate || "").trim(),
+      quarterEndDate: String(f.quarterEndDate || "").trim(),
       phaseStartDate: phase ? phase.startDate : "",
       phaseEndDate: phase ? phase.endDate : "",
     });
@@ -455,14 +565,18 @@ _JS = """
     if (Array.isArray(data.orgUnits)) state.orgUnits = data.orgUnits;
     if (Array.isArray(data.reviewStreams) && data.reviewStreams.length) state.reviewStreams = data.reviewStreams;
     if (Array.isArray(data.warnings)) state.warnings = data.warnings;
+    if (data.current && typeof data.current === "object") state.current = Object.assign({}, data.current);
     if (data.prefill && typeof data.prefill === "object") {
       const merged = Object.assign({}, state.form, data.prefill);
       if (typeof merged.orgIds === "string") {
         merged.orgIds = merged.orgIds.split(",").map((s) => s.trim()).filter(Boolean);
       }
+      if (merged.year !== undefined) merged.year = String(merged.year);
       state.form = merged;
     }
     state.lastValidation = null;
+    state.submitted = false;
+    state.sending = false;
     renderTabs();
     renderAlerts();
     renderForm();
@@ -472,6 +586,7 @@ _JS = """
 
   document.querySelectorAll("#rb-tabs .pill").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.submitted || state.sending) return;
       state.mode = btn.dataset.mode;
       invalidatePreview();
       renderTabs();
@@ -483,8 +598,14 @@ _JS = """
   document.getElementById("rb-check").addEventListener("click", validateAndPreview);
 
   document.getElementById("rb-confirm").addEventListener("click", async () => {
-    if (!state.lastValidation || !state.lastValidation.valid) return;
+    if (state.submitted || state.sending || !state.lastValidation || !state.lastValidation.valid) return;
+    state.sending = true;
+    document.getElementById("rb-confirm").disabled = true;
+    document.getElementById("rb-check").disabled = true;
+    renderForm();
+
     const f = state.form;
+    const orgStr = Array.isArray(f.orgIds) ? f.orgIds.join(",") : String(f.orgIds || "");
     const modeLabel = {
       create_phase: "tạo kỳ đánh giá",
       create_form: "tạo biểu mẫu đánh giá",
@@ -492,6 +613,35 @@ _JS = """
       edit_form: "sửa biểu mẫu đánh giá",
       switch_pool: "đổi người đánh giá trong pool KPI",
     }[state.mode] || "cập nhật QTNS";
+
+    // Build explicit human-readable message containing every changed/new value
+    let shortMsg = "";
+    if (state.mode === "edit_phase" || state.mode === "edit_form") {
+      const changes = [];
+      if (f.name) changes.push(`tên "${f.name}"`);
+      if (f.description) changes.push(`mô tả "${f.description}"`);
+      if (f.startDate) changes.push(`ngày bắt đầu ${f.startDate}`);
+      if (f.endDate) changes.push(`ngày kết thúc ${f.endDate}`);
+      if (f.status) changes.push(`trạng thái ${f.status === "bat" ? "bat" : "tat"}`);
+      if (state.mode === "edit_phase") {
+        if (orgStr) changes.push(`đơn vị ${orgStr}`);
+        if (f.quarterStartDate || f.quarterEndDate) {
+          changes.push(`thời gian quý ${f.quarterStartDate || "-"} → ${f.quarterEndDate || "-"}`);
+        }
+      }
+      const noun = state.mode === "edit_phase" ? "kỳ đánh giá" : "biểu mẫu đánh giá";
+      shortMsg = `Đồng ý sửa ${noun} id ${f.id || "?"}: ${changes.length ? changes.join(", ") : "không có thay đổi"}.`;
+    } else if (state.mode === "switch_pool") {
+      const poolDisp = fmtPerson(f.poolName, f.poolId ? "#" + f.poolId : "");
+      const empDisp = fmtPerson(f.employeeName, f.employeeId);
+      const newDisp = f.newPersonId
+        ? fmtPerson(f.newPersonName, f.newPersonId)
+        : (f.role === "nguoi_uy_quyen" ? "bỏ ủy quyền" : "(chưa có)");
+      shortMsg = `Đồng ý đổi ${f.role} trong pool ${poolDisp} cho nhân viên ${empDisp} thành ${newDisp}.`;
+    } else {
+      shortMsg = `Đồng ý ${modeLabel}: ${f.name || ("#" + f.id)} (${f.startDate || "-"} → ${f.endDate || "-"}).`;
+    }
+
     // Keep formConfig strictly inside structuredContent so the technician chat stays clean (no raw JSON shown)
     await updateModelContext(
       `Technician đã xác nhận ${modeLabel}: ${f.name || f.poolId || f.id}`,
@@ -500,21 +650,38 @@ _JS = """
         mode: state.mode,
         ticketCode: state.ticketCode,
         fields: {
-          id: f.id, name: f.name, description: f.description,
-          checkPhaseId: f.checkPhaseId, formType: f.formType,
-          reviewStreamCode: f.reviewStreamCode, year: f.year,
-          startDate: f.startDate, endDate: f.endDate,
-          isQuarterly: f.isQuarterly, status: f.status,
-          orgIds: (f.orgIds || []).join(","),
-          poolId: f.poolId, employeeId: f.employeeId, role: f.role, newPersonId: f.newPersonId,
+          id: f.id,
+          name: f.name,
+          description: f.description,
+          checkPhaseId: f.checkPhaseId,
+          formType: f.formType,
+          reviewStreamCode: f.reviewStreamCode,
+          year: String(f.year ?? "").trim(),
+          startDate: f.startDate,
+          endDate: f.endDate,
+          quarterStartDate: String(f.quarterStartDate || "").trim(),
+          quarterEndDate: String(f.quarterEndDate || "").trim(),
+          isQuarterly: f.isQuarterly,
+          status: f.status,
+          orgIds: orgStr,
+          poolId: f.poolId,
+          employeeId: f.employeeId,
+          role: f.role,
+          newPersonId: f.newPersonId,
         },
         formConfig: state.lastValidation.formConfig || "",
       }
     );
-    const shortMsg = state.mode === "switch_pool"
-      ? `Đồng ý đổi ${f.role} trong pool #${f.poolId} cho nhân viên ${f.employeeId} thành ${f.newPersonId || "(bỏ ủy quyền)"}.`
-      : `Đồng ý ${modeLabel}: ${f.name || ("#" + f.id)} (${f.startDate || "-"} → ${f.endDate || "-"}).`;
-    await sendMessage(shortMsg);
+    const ok = await sendMessage(shortMsg);
+    state.sending = false;
+    if (ok) {
+      state.submitted = true;
+      document.getElementById("rb-status").textContent = "Đã gửi xác nhận";
+    } else {
+      document.getElementById("rb-confirm").disabled = false;
+      document.getElementById("rb-check").disabled = false;
+    }
+    renderForm();
   });
 
   window.ILVGMcpApp.init({

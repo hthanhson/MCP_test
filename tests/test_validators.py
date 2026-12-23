@@ -25,6 +25,10 @@ def test_validate_request_action_blocks_forbidden_types():
     assert res["valid"] is False
     assert len(res["errors"]) == 3
     assert all(row["blocked"] for row in res["rows"])
+    assert "gửi mail cho requester" in res["errors"][0]
+    assert "gửi mail cho requester" in res["errors"][1]
+    assert "ghi note" not in res["errors"][0].lower()
+    assert "ghi note" not in res["errors"][1].lower()
 
 
 def test_validate_request_action_valid_and_unknown_type():
@@ -203,3 +207,26 @@ def test_string_numeric_coercion_and_invalid_year():
     )
     assert bad_year["valid"] is False
     assert any("Năm đánh giá" in e for e in bad_year["errors"])
+
+
+def test_edit_phase_quarter_date_validation():
+    ok = build_form_config(
+        {
+            "mode": "edit_phase",
+            "orgIds": "45002501,45000010",
+            "quarterStartDate": "2026-10-01",
+            "quarterEndDate": "2026-12-31",
+        }
+    )
+    assert ok["valid"] is True
+    assert any("Thời gian quý" in line for line in ok["summaryLines"])
+
+    bad = build_form_config(
+        {
+            "mode": "edit_phase",
+            "quarterStartDate": "2026-12-31",
+            "quarterEndDate": "2026-10-01",
+        }
+    )
+    assert bad["valid"] is False
+    assert any("quý" in e.lower() for e in bad["errors"])

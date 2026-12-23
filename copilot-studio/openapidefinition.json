@@ -2,7 +2,7 @@
   "swagger": "2.0",
   "info": {
     "title": "ILVG Custom UI MCP Server",
-    "description": "MCP Server cung cấp 5 giao diện tương tác MCP Apps (text/html;profile=mcp-app) cho ILVG Agent trong Microsoft Copilot và Copilot Studio preview chat. Dùng chuẩn Streamable HTTP (mcp-streamable-1.0).",
+    "description": "MCP Server cung cấp 6 giao diện tương tác MCP Apps (text/html;profile=mcp-app) cho ILVG Agent trong Microsoft Copilot và Copilot Studio preview chat. Dùng chuẩn Streamable HTTP (mcp-streamable-1.0).",
     "version": "1.0.0"
   },
   "host": "mcp-test-theta.vercel.app",

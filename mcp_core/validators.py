@@ -153,7 +153,7 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             blocked = True
             label = REQUEST_TYPE_LABELS[type_id]
             errors.append(
-                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — chỉ ghi note."
+                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — chỉ gửi mail cho requester."
             )
         elif type_id in MANUAL_REVIEW_REQUEST_TYPES:
             blocked = True
@@ -293,6 +293,21 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
                 errors.append("Chưa chọn đơn vị áp dụng.")
             summary_lines.append(f"Theo quý: {'Có' if payload.get('isQuarterly') else 'Không'}")
             summary_lines.append(f"Đơn vị: {', '.join(str(o) for o in org_ids)}")
+        if mode == "edit_phase":
+            q_start = str(payload.get("quarterStartDate") or "").strip()
+            q_end = str(payload.get("quarterEndDate") or "").strip()
+            if q_start and not _is_valid_date_iso(q_start):
+                errors.append("Ngày bắt đầu quý phải đúng định dạng yyyy-MM-dd.")
+            if q_end and not _is_valid_date_iso(q_end):
+                errors.append("Ngày kết thúc quý phải đúng định dạng yyyy-MM-dd.")
+            if q_start and q_end and _is_valid_date_iso(q_start) and _is_valid_date_iso(q_end):
+                if q_end < q_start:
+                    errors.append("Ngày kết thúc quý không được nhỏ hơn ngày bắt đầu quý.")
+            if q_start or q_end:
+                summary_lines.append(f"Thời gian quý: {q_start or '-'} → {q_end or '-'}")
+            org_ids_edit = _parse_org_ids(payload.get("orgIds"))
+            if org_ids_edit:
+                summary_lines.append(f"Đơn vị: {', '.join(org_ids_edit)}")
         if mode in ("edit_phase", "edit_form") and str(payload.get("status") or "") == "tat":
             warnings.append("QTNS không có API xóa: thao tác sẽ TẮT đối tượng thay vì xóa.")
         return {
