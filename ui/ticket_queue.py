@@ -1,11 +1,11 @@
-"""ui://ilvg/ticket-queue.html — Interactive ILVG SDP Ticket Queue, Status & Pagination."""
+"""ui://ilvg/ticket-queue.html — ILVG SDP Ticket Queue with 3 Action Icons, Mail Popover & Close Popup."""
 
 from .shared import build_mcp_app_html
 
 _CSS = """
 .row-urgent { border-left: 3px solid var(--err-fg); }
 .subj { font-weight: 600; color: var(--text); }
-.desc { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; max-width: 390px; }
+.desc { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; max-width: 380px; }
 .pdetail { font-size: 11px; color: var(--text-muted); margin-top: 3px; max-width: 190px; }
 .chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent); }
 .chk:disabled { cursor: not-allowed; }
@@ -56,7 +56,9 @@ _CSS = """
 }
 .pg-btn svg { width: 15px; height: 15px; display: block; }
 .pg-ellipsis { color: var(--text-muted); cursor: default; user-select: none; }
-.row-locked { opacity: 0.78; }
+.row-locked { opacity: 0.82; }
+.act-col { text-align: right; white-space: nowrap; }
+.act-dash { color: var(--text-subtle); padding: 0 8px; display: inline-block; }
 """
 
 _BODY = """
@@ -116,17 +118,37 @@ _BODY = """
 </div>
 """
 
-_JS = """
+_JS = r"""
 (function () {
-  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
+  const {
+    esc,
+    normTicketCode,
+    ICONS,
+    DEFAULT_MAIL_BODY,
+    sanitizeDelims,
+    renderMailFormHtml,
+    bindMailForm,
+    sendQuickMail,
+    positionOverlay,
+    restoreBodyMinHeight,
+    sdpTicketUrl,
+    openLink,
+    sendMessage,
+    updateModelContext,
+    showToast,
+    setErrors,
+  } = window.ILVGMcpApp;
+
   const CLOSED_STATUSES = new Set(["closed", "resolved", "canceled", "cancelled"]);
   const PROCESS_META = {
-    CHUA_XU_LY: { label: "Chưa xử lý", cls: "badge-neutral", locked: false },
-    CHO_XAC_NHAN: { label: "Chờ xác nhận", cls: "badge-warn", locked: true },
-    DA_XU_LY: { label: "Đã xử lý", cls: "badge-ok", locked: true },
-    CAN_BAN_XEM: { label: "Cần bạn xem", cls: "badge-orange", locked: false },
-    LOI: { label: "Lỗi", cls: "badge-err", locked: false },
-    DANG_XU_LY: { label: "Đang xử lý", cls: "badge-info", locked: true },
+    CHUA_XU_LY: { label: "Chưa xử lý", cls: "badge-neutral", canSelect: true, showProcess: true, showMail: true, showClose: true },
+    LOI: { label: "Lỗi", cls: "badge-err", canSelect: true, showProcess: true, showMail: true, showClose: true, retry: true },
+    CAN_BAN_XEM: { label: "Cần bạn xem", cls: "badge-orange", canSelect: false, showProcess: false, showMail: true, showClose: true },
+    DA_XU_LY: { label: "Đã xử lý", cls: "badge-ok", canSelect: false, showProcess: false, showMail: true, showClose: true },
+    CHO_XAC_NHAN: { label: "Chờ xác nhận", cls: "badge-warn", canSelect: false, showProcess: false, showMail: false, showClose: true },
+    DANG_XU_LY: { label: "Đang xử lý", cls: "badge-info", canSelect: false, showProcess: false, showMail: false, showClose: false, temp: true },
+    DANG_GUI_MAIL: { label: "Đang gửi mail", cls: "badge-info", canSelect: false, showProcess: false, showMail: false, showClose: false, temp: true },
+    DANG_DONG: { label: "Đang đóng", cls: "badge-info", canSelect: false, showProcess: false, showMail: false, showClose: false, temp: true },
   };
 
   let state = {
@@ -141,25 +163,56 @@ _JS = """
     query: "",
     currentPage: 1,
     selected: new Set(),
-    inFlightCodes: new Set(),
+    tempStates: {},
+    mailDrafts: {},
+    closeDrafts: {},
     sending: false,
     loadMoreSent: false,
   };
 
-  function normCode(raw) {
-    return String(raw || "").trim().replace(/^#+/, "");
+  let activeOverlay = null;
+  let activeAnchor = null;
+
+  function isClosedStatus(t) {
+    return CLOSED_STATUSES.has(String((t && t.status) || "").trim().toLowerCase());
+  }
+
+  function rawProcessStatus(t) {
+    const ps = String((t && t.processStatus) || "CHUA_XU_LY").trim().toUpperCase();
+    return PROCESS_META[ps] && !PROCESS_META[ps].temp ? ps : "CHUA_XU_LY";
   }
 
   function effectiveProcessStatus(t) {
-    const code = normCode(t.code || t.id);
-    if (state.inFlightCodes.has(code)) return "DANG_XU_LY";
-    const ps = String(t.processStatus || "CHUA_XU_LY").trim().toUpperCase();
-    return PROCESS_META[ps] ? ps : "CHUA_XU_LY";
+    const code = normTicketCode(t.code || t.id);
+    if (state.tempStates[code]) return state.tempStates[code];
+    return rawProcessStatus(t);
   }
 
-  function isRowLocked(t) {
+  function rowCapabilities(t) {
+    if (isClosedStatus(t)) {
+      return { closed: true, canSelect: false, showProcess: false, showMail: false, showClose: false, temp: false };
+    }
     const ps = effectiveProcessStatus(t);
-    return Boolean(PROCESS_META[ps] && PROCESS_META[ps].locked);
+    const meta = PROCESS_META[ps] || PROCESS_META.CHUA_XU_LY;
+    return {
+      closed: false,
+      canSelect: Boolean(meta.canSelect),
+      showProcess: Boolean(meta.showProcess),
+      showMail: Boolean(meta.showMail),
+      showClose: Boolean(meta.showClose),
+      retry: Boolean(meta.retry),
+      temp: Boolean(meta.temp),
+    };
+  }
+
+  function pruneSelected() {
+    const allowed = new Set();
+    state.tickets.forEach((t) => {
+      if (rowCapabilities(t).canSelect) allowed.add(normTicketCode(t.code || t.id));
+    });
+    Array.from(state.selected).forEach((c) => {
+      if (!allowed.has(c)) state.selected.delete(c);
+    });
   }
 
   function statusBadge(st) {
@@ -186,6 +239,209 @@ _JS = """
       }
       return true;
     });
+  }
+
+  function closeActiveOverlay(returnFocus) {
+    if (activeOverlay && activeOverlay.parentNode) {
+      activeOverlay.parentNode.removeChild(activeOverlay);
+    }
+    activeOverlay = null;
+    restoreBodyMinHeight();
+    const anchor = activeAnchor;
+    activeAnchor = null;
+    if (returnFocus && anchor && typeof anchor.focus === "function") {
+      anchor.focus();
+    }
+  }
+
+  function getOrCreateMailDraft(code) {
+    if (!state.mailDrafts[code]) {
+      state.mailDrafts[code] = { ccRaw: "", subject: "", body: DEFAULT_MAIL_BODY, sent: false, sending: false };
+    }
+    return state.mailDrafts[code];
+  }
+
+  function getOrCreateCloseDraft(ticket) {
+    const code = normTicketCode(ticket.code || ticket.id);
+    if (!state.closeDrafts[code]) {
+      const isDone = rawProcessStatus(ticket) === "DA_XU_LY";
+      state.closeDrafts[code] = {
+        resolution: isDone ? String(ticket.processDetail || "") : "",
+        sendEmail: false,
+        sending: false,
+      };
+    }
+    return state.closeDrafts[code];
+  }
+
+  function openMailPopover(ticket, anchorEl) {
+    const wasSame = activeOverlay && activeOverlay.getAttribute("data-kind") === "mail" && activeAnchor === anchorEl;
+    closeActiveOverlay(false);
+    if (wasSame) return;
+
+    const code = normTicketCode(ticket.code || ticket.id);
+    const draft = getOrCreateMailDraft(code);
+    const target = {
+      ticketCode: code,
+      requesterName: ticket.requesterName || "",
+      requesterEmail: ticket.requesterEmail || "",
+    };
+
+    const el = document.createElement("div");
+    el.className = "ilvg-popover";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", `Gửi mail cho requester ticket #${code}`);
+    el.setAttribute("data-kind", "mail");
+    el.innerHTML = `
+      <div class="pop-head">
+        <div>
+          <h2 class="pop-title">Gửi mail cho requester</h2>
+          <div class="pop-sub">Ticket #${esc(code)}</div>
+        </div>
+        <button type="button" class="icon-btn" id="pop-close-x" aria-label="Đóng" data-tip="Đóng">${ICONS.closeX}</button>
+      </div>
+      ${renderMailFormHtml("popm", target, draft)}
+      <div class="pop-foot">
+        <button type="button" class="btn btn-sm" id="pop-cancel-btn">Hủy</button>
+        <button type="button" class="btn btn-primary btn-sm" id="pop-send-btn" disabled>Gửi mail</button>
+      </div>
+    `;
+    document.body.appendChild(el);
+    activeOverlay = el;
+    activeAnchor = anchorEl;
+    positionOverlay(el, anchorEl);
+
+    const closeBtn = el.querySelector("#pop-close-x");
+    const cancelBtn = el.querySelector("#pop-cancel-btn");
+    const sendBtn = el.querySelector("#pop-send-btn");
+
+    closeBtn.addEventListener("click", () => closeActiveOverlay(true));
+    cancelBtn.addEventListener("click", () => closeActiveOverlay(true));
+
+    bindMailForm("popm", draft, sendBtn, () => positionOverlay(el, anchorEl));
+
+    sendBtn.addEventListener("click", async () => {
+      if (draft.sending || draft.sent || sendBtn.disabled) return;
+      draft.sending = true;
+      sendBtn.disabled = true;
+      cancelBtn.disabled = true;
+      const ok = await sendQuickMail(code, draft);
+      draft.sending = false;
+      if (ok) {
+        draft.sent = true;
+        state.tempStates[code] = "DANG_GUI_MAIL";
+        state.selected.delete(code);
+        closeActiveOverlay(true);
+        showToast("Đã chuyển mail cho agent gửi");
+        render();
+      } else {
+        cancelBtn.disabled = false;
+        sendBtn.disabled = false;
+      }
+    });
+
+    const firstInput = el.querySelector("#popm-cc");
+    if (firstInput && !firstInput.disabled) firstInput.focus();
+  }
+
+  function openClosePopup(ticket, anchorEl) {
+    const wasSame = activeOverlay && activeOverlay.getAttribute("data-kind") === "close" && activeAnchor === anchorEl;
+    closeActiveOverlay(false);
+    if (wasSame) return;
+
+    const code = normTicketCode(ticket.code || ticket.id);
+    const ps = rawProcessStatus(ticket);
+    const draft = getOrCreateCloseDraft(ticket);
+
+    let warnText = "";
+    if (ps === "CHO_XAC_NHAN") {
+      warnText = "Ticket đang có thao tác chờ xác nhận ở thẻ khác. Đóng ticket không hủy thao tác đó.";
+    } else if (ps === "CHUA_XU_LY" || ps === "CAN_BAN_XEM" || ps === "LOI") {
+      warnText = "Ticket này chưa được xử lý xong.";
+    }
+
+    const el = document.createElement("div");
+    el.className = "ilvg-popover";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", `Xác nhận đóng ticket #${code}`);
+    el.setAttribute("data-kind", "close");
+    el.innerHTML = `
+      <div class="pop-head">
+        <div>
+          <h2 class="pop-title">Đóng ticket #${esc(code)}?</h2>
+          <div class="pop-sub">${esc(ticket.subject || "")}</div>
+        </div>
+        <button type="button" class="icon-btn" id="pop-close-x" aria-label="Đóng" data-tip="Đóng">${ICONS.closeX}</button>
+      </div>
+      <div class="pop-sub">Ticket sẽ chuyển sang Closed trên SDP.</div>
+      ${warnText ? `<div class="banner banner-warn">${esc(warnText)}</div>` : ""}
+      <div class="field">
+        <label for="popc-res">Kết quả xử lý (không bắt buộc)</label>
+        <textarea id="popc-res" class="textarea" rows="2">${esc(draft.resolution)}</textarea>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+        <input type="checkbox" class="chk" id="popc-mail" ${draft.sendEmail ? "checked" : ""} />
+        Gửi mail báo requester
+      </label>
+      <div class="pop-foot">
+        <button type="button" class="btn btn-sm" id="popc-no">Không</button>
+        <button type="button" class="btn btn-primary btn-sm" id="popc-yes">Đóng ticket</button>
+      </div>
+    `;
+    document.body.appendChild(el);
+    activeOverlay = el;
+    activeAnchor = anchorEl;
+    positionOverlay(el, anchorEl);
+
+    const closeX = el.querySelector("#pop-close-x");
+    const noBtn = el.querySelector("#popc-no");
+    const yesBtn = el.querySelector("#popc-yes");
+    const resEl = el.querySelector("#popc-res");
+    const mailEl = el.querySelector("#popc-mail");
+
+    closeX.addEventListener("click", () => closeActiveOverlay(true));
+    noBtn.addEventListener("click", () => closeActiveOverlay(true));
+    resEl.addEventListener("input", () => { draft.resolution = resEl.value; });
+    mailEl.addEventListener("change", () => { draft.sendEmail = Boolean(mailEl.checked); });
+
+    yesBtn.addEventListener("click", async () => {
+      if (draft.sending) return;
+      draft.sending = true;
+      yesBtn.disabled = true;
+      noBtn.disabled = true;
+
+      const cleanRes = sanitizeDelims(draft.resolution || "").trim();
+      const sendMailLabel = draft.sendEmail ? "có" : "không";
+      const msg = cleanRes
+        ? `Đồng ý đóng ticket #${code} (gửi mail báo requester: ${sendMailLabel}).\nKết quả xử lý:\n<<<\n${cleanRes}\n>>>`
+        : `Đồng ý đóng ticket #${code} (gửi mail báo requester: ${sendMailLabel}).`;
+
+      await updateModelContext(
+        `Technician xác nhận đóng ticket #${code}`,
+        {
+          confirmed: true,
+          action: "dong_ticket",
+          ticketCode: code,
+          resolution: cleanRes,
+          sendEmail: Boolean(draft.sendEmail),
+        }
+      );
+      const ok = await sendMessage(msg, true);
+      draft.sending = false;
+      if (ok) {
+        state.tempStates[code] = "DANG_DONG";
+        state.selected.delete(code);
+        closeActiveOverlay(true);
+        showToast("Đã chuyển yêu cầu đóng ticket cho agent");
+        render();
+      } else {
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+      }
+    });
+
+    // Focus "Không" by default to prevent accidental Enter confirmation
+    noBtn.focus();
   }
 
   function buildPageItems(current, total) {
@@ -234,20 +490,41 @@ _JS = """
       btn.addEventListener("click", () => {
         const p = Number(btn.getAttribute("data-page"));
         if (!Number.isFinite(p) || p === state.currentPage || p < 1 || p > totalPages) return;
+        closeActiveOverlay(false);
         state.currentPage = p;
         render();
       });
     });
   }
 
+  function renderActionCell(t, code, caps) {
+    if (caps.closed) {
+      return `<span class="act-dash">-</span>`;
+    }
+    const dis = state.sending || caps.temp ? "disabled" : "";
+    const procTip = caps.retry ? `Thử lại ticket #${code}` : `Xử lý ticket #${code}`;
+    const procIcon = caps.retry ? ICONS.retryArrow : ICONS.playCircle;
+    const procHtml = caps.showProcess
+      ? `<button type="button" class="icon-btn tq-act-process" data-code="${esc(code)}" aria-label="${esc(procTip)}" data-tip="${esc(procTip)}" ${dis}>${procIcon}</button>`
+      : `<span class="act-spacer" aria-hidden="true"></span>`;
+    const mailHtml = caps.showMail
+      ? `<button type="button" class="icon-btn tq-act-mail" data-code="${esc(code)}" aria-label="${esc("Gửi mail cho requester #" + code)}" data-tip="${esc("Gửi mail cho requester #" + code)}" ${dis}>${ICONS.envelope}</button>`
+      : `<span class="act-spacer" aria-hidden="true"></span>`;
+    const closeHtml = caps.showClose
+      ? `<button type="button" class="icon-btn tq-act-close" data-code="${esc(code)}" aria-label="${esc("Đóng ticket #" + code)}" data-tip="${esc("Đóng ticket #" + code)}" ${dis}>${ICONS.checkCircle}</button>`
+      : `<span class="act-spacer" aria-hidden="true"></span>`;
+    return `<div class="act-group">${procHtml}${mailHtml}${closeHtml}</div>`;
+  }
+
   function render() {
+    pruneSelected();
     document.getElementById("tq-title").textContent = state.title;
     setErrors(state.systemError ? [state.systemError] : []);
 
     const all = state.tickets;
-    const openTotal = all.filter((t) => !CLOSED_STATUSES.has(String(t.status || "").trim().toLowerCase())).length;
+    const openTotal = all.filter((t) => !isClosedStatus(t)).length;
     const processedTotal = all.filter((t) => String(t.processStatus || "").toUpperCase() === "DA_XU_LY").length;
-    const urgent = all.filter((t) => (t.isOverdue || t.isMajorIncident) && !CLOSED_STATUSES.has(String(t.status || "").trim().toLowerCase())).length;
+    const urgent = all.filter((t) => (t.isOverdue || t.isMajorIncident) && !isClosedStatus(t)).length;
     const openC = all.filter((t) => String(t.status || "").toLowerCase() === "open").length;
     const holdC = all.filter((t) => String(t.status || "").toLowerCase() === "on hold").length;
 
@@ -285,16 +562,17 @@ _JS = """
         const code = normCode(t.code || t.id);
         const ps = effectiveProcessStatus(t);
         const pMeta = PROCESS_META[ps] || PROCESS_META.CHUA_XU_LY;
-        const locked = pMeta.locked || state.sending;
-        const isSel = state.selected.has(code) && !pMeta.locked;
+        const caps = rowCapabilities(t);
+        const chkDisabled = !caps.canSelect || state.sending;
+        const isSel = state.selected.has(code) && caps.canSelect;
         const isUrg = Boolean(t.isOverdue || t.isMajorIncident);
         const url = sdpTicketUrl(t.id, state.sdpBaseUrl);
         const desc = String(t.description || "").slice(0, 96);
         const flags = [];
         if (t.isOverdue) flags.push(`<span class="badge badge-err">Quá hạn</span>`);
         if (t.isMajorIncident) flags.push(`<span class="badge badge-err">Major</span>`);
-        return `<tr class="${isSel ? "selected" : ""} ${isUrg ? "row-urgent" : ""} ${pMeta.locked ? "row-locked" : ""}">
-          <td><input type="checkbox" class="chk tq-row-chk" data-code="${esc(code)}" ${isSel ? "checked" : ""} ${locked ? "disabled" : ""} /></td>
+        return `<tr class="${isSel ? "selected" : ""} ${isUrg ? "row-urgent" : ""} ${!caps.canSelect ? "row-locked" : ""}">
+          <td><input type="checkbox" class="chk tq-row-chk" data-code="${esc(code)}" ${isSel ? "checked" : ""} ${chkDisabled ? "disabled" : ""} /></td>
           <td>
             ${url
               ? `<button type="button" class="link-btn tq-open" data-url="${esc(url)}">#${esc(code)}</button>`
@@ -312,20 +590,16 @@ _JS = """
           </td>
           <td><span class="badge ${statusBadge(t.status)}">${esc(t.status || "-")}</span></td>
           <td class="mono muted">${esc(t.dueBy || "-")}</td>
-          <td style="text-align:right;white-space:nowrap">
-            <button type="button" class="btn btn-sm btn-ghost tq-single" data-code="${esc(code)}" ${locked ? "disabled" : ""}>Xử lý</button>
-          </td>
+          <td class="act-col">${renderActionCell(t, code, caps)}</td>
         </tr>`;
       }).join("");
     }
 
-    // Segmented pagination & header Xem tiếp button
     renderPager(totalPages);
     const loadMoreBtn = document.getElementById("tq-load-more");
     loadMoreBtn.style.display = state.hasMore ? "inline-flex" : "none";
     loadMoreBtn.disabled = state.loadMoreSent || state.sending;
 
-    // Footer selection counts across ALL pages
     const validSelected = Array.from(state.selected);
     const selCount = validSelected.length;
     document.getElementById("tq-selection-info").textContent =
@@ -333,15 +607,19 @@ _JS = """
     document.getElementById("tq-process").disabled = selCount === 0 || state.sending;
     document.getElementById("tq-clear").disabled = selCount === 0 || state.sending;
 
-    // Select-all applies ONLY to unlocked rows on the current page
-    const selectableVisible = visible.filter((t) => !isRowLocked(t));
+    const selectableVisible = visible.filter((t) => rowCapabilities(t).canSelect);
     const selAllEl = document.getElementById("tq-select-all");
     selAllEl.disabled = selectableVisible.length === 0 || state.sending;
     selAllEl.checked = selectableVisible.length > 0 && selectableVisible.every((t) => state.selected.has(normCode(t.code || t.id)));
 
+    const byCode = new Map();
+    state.tickets.forEach((t) => byCode.set(normCode(t.code || t.id), t));
+
     tbody.querySelectorAll(".tq-row-chk").forEach((el) => {
       el.addEventListener("change", (ev) => {
         const c = ev.target.getAttribute("data-code");
+        const tk = byCode.get(c);
+        if (!tk || !rowCapabilities(tk).canSelect) return;
         if (ev.target.checked) state.selected.add(c);
         else state.selected.delete(c);
         render();
@@ -350,45 +628,69 @@ _JS = """
     tbody.querySelectorAll(".tq-open").forEach((el) => {
       el.addEventListener("click", () => openLink(el.getAttribute("data-url")));
     });
-    tbody.querySelectorAll(".tq-single").forEach((el) => {
+    tbody.querySelectorAll(".tq-act-process").forEach((el) => {
       el.addEventListener("click", async () => {
         if (state.sending) return;
+        closeActiveOverlay(false);
         const c = el.getAttribute("data-code");
         await dispatchCodes([c], `xử lý ticket #${c}`);
       });
     });
+    tbody.querySelectorAll(".tq-act-mail").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const tk = byCode.get(el.getAttribute("data-code"));
+        if (tk) openMailPopover(tk, el);
+      });
+    });
+    tbody.querySelectorAll(".tq-act-close").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const tk = byCode.get(el.getAttribute("data-code"));
+        if (tk) openClosePopup(tk, el);
+      });
+    });
+  }
+
+  function normCode(raw) {
+    return normTicketCode(raw);
   }
 
   async function dispatchCodes(codes, messageText) {
-    if (!codes.length || state.sending) return;
+    const clean = codes.filter((c) => {
+      const tk = state.tickets.find((t) => normCode(t.code || t.id) === c);
+      return tk && rowCapabilities(tk).canSelect;
+    });
+    if (!clean.length || state.sending) return;
     state.sending = true;
     render();
 
     const selMap = { action: "qtns_xu_ly" };
-    codes.forEach((c) => { selMap["sel" + c] = c; });
+    clean.forEach((c) => { selMap["sel" + c] = c; });
     await updateModelContext(
-      `Technician đã chọn ${codes.length} ticket từ giao diện: ${codes.map((c) => "#" + c).join(", ")}`,
+      `Technician đã chọn ${clean.length} ticket từ giao diện: ${clean.map((c) => "#" + c).join(", ")}`,
       selMap
     );
     const ok = await sendMessage(messageText);
     state.sending = false;
     if (ok) {
-      codes.forEach((c) => {
-        state.inFlightCodes.add(c);
+      clean.forEach((c) => {
+        state.tempStates[c] = "DANG_XU_LY";
         state.selected.delete(c);
       });
-      showToast(`Đã gửi yêu cầu xử lý ${codes.length} ticket.`);
+      showToast(`Đã chuyển yêu cầu xử lý ${clean.length} ticket cho agent.`);
     }
     render();
   }
 
   function applyData(data) {
     if (!data || typeof data !== "object") return;
+    closeActiveOverlay(false);
     if (data.title) state.title = data.title;
     if (Array.isArray(data.tickets)) {
       state.tickets = data.tickets;
       state.selected.clear();
-      state.inFlightCodes.clear();
+      state.tempStates = {};
       state.currentPage = 1;
       state.loadMoreSent = false;
     }
@@ -403,6 +705,7 @@ _JS = """
   }
 
   document.getElementById("tq-search").addEventListener("input", (ev) => {
+    closeActiveOverlay(false);
     state.query = ev.target.value;
     state.currentPage = 1;
     render();
@@ -410,6 +713,7 @@ _JS = """
 
   document.querySelectorAll("#tq-filters .pill").forEach((btn) => {
     btn.addEventListener("click", () => {
+      closeActiveOverlay(false);
       document.querySelectorAll("#tq-filters .pill").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.filter = btn.getAttribute("data-filter") || "all";
@@ -424,7 +728,7 @@ _JS = """
     const startIdx = (state.currentPage - 1) * pageSize;
     const visible = list.slice(startIdx, startIdx + pageSize);
     visible.forEach((t) => {
-      if (isRowLocked(t)) return;
+      if (!rowCapabilities(t).canSelect) return;
       const c = normCode(t.code || t.id);
       if (ev.target.checked) state.selected.add(c);
       else state.selected.delete(c);
@@ -434,6 +738,7 @@ _JS = """
 
   document.getElementById("tq-load-more").addEventListener("click", async () => {
     if (state.loadMoreSent || state.sending) return;
+    closeActiveOverlay(false);
     if (state.selected.size > 0) {
       showToast(`Bạn đang chọn ${state.selected.size} ticket. Hãy xử lý (hoặc Bỏ chọn) trước khi Xem tiếp.`, true);
       return;
@@ -455,8 +760,23 @@ _JS = """
   });
 
   document.getElementById("tq-process").addEventListener("click", async () => {
+    pruneSelected();
     const codes = Array.from(state.selected);
     await dispatchCodes(codes, `xử lý các ticket đã chọn: ${codes.map((c) => "#" + c).join(", ")}`);
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && activeOverlay) {
+      ev.preventDefault();
+      closeActiveOverlay(true);
+    }
+  });
+
+  document.addEventListener("click", (ev) => {
+    if (!activeOverlay) return;
+    if (activeOverlay.contains(ev.target)) return;
+    if (activeAnchor && activeAnchor.contains(ev.target)) return;
+    closeActiveOverlay(true);
   });
 
   window.ILVGMcpApp.init({

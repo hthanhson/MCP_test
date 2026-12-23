@@ -310,6 +310,41 @@ def test_tool_calls_end_to_end():
         assert 'id="ilvg-err-tip"' in html
         assert "err-wrap:hover .err-tooltip" in html
 
+    # New optional mailTargets & requesterEmail schemas and structuredContent passthrough
+    _, r_tq_mail, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_ticket_queue",
+            "arguments": {
+                "tickets": [
+                    {
+                        "code": "900010",
+                        "subject": "Test email",
+                        "status": "Open",
+                        "requesterName": "Nguyễn A",
+                        "requesterEmail": "a@example.com",
+                    }
+                ]
+            },
+        },
+    )
+    assert r_tq_mail["result"]["structuredContent"]["tickets"][0]["requesterEmail"] == "a@example.com"
+
+    sample_targets = [{"ticketCode": "900010", "requesterName": "Nguyễn A", "requesterEmail": "a@example.com"}]
+    for tool_name, args, uri in [
+        ("ilvg_permission_preview", {"tickets": [], "mailTargets": sample_targets}, UI_URIS["permission_preview"]),
+        ("ilvg_request_action_preview", {"mode": "cap_nhat_yeu_cau", "requests": [], "mailTargets": sample_targets}, UI_URIS["request_action"]),
+        ("ilvg_review_builder", {"mode": "create_phase", "mailTargets": sample_targets}, UI_URIS["review_builder"]),
+    ]:
+        _, mt_resp, _ = _rpc("tools/call", {"name": tool_name, "arguments": args})
+        assert mt_resp["result"]["structuredContent"]["mailTargets"] == sample_targets
+        _, rr, _ = _rpc("resources/read", {"uri": uri})
+        html = rr["result"]["contents"][0]["text"]
+        assert 'id="btn-quick-mail"' in html
+        assert 'id="ilvg-main-view"' in html
+        assert 'id="ilvg-mail-view"' in html
+        assert html.index('id="ilvg-err-wrap"') < html.index('id="btn-quick-mail"') < html.index('id="btn-display-mode"')
+
     # Missing arguments must return empty lists (never mock data)
     for tool_name, field in [
         ("ilvg_ticket_queue", "tickets"),

@@ -130,10 +130,12 @@ def _handle_permission_preview(args: dict[str, Any]) -> dict[str, Any]:
     if tickets:
         lines.append("Vui lòng kiểm tra và xác nhận trên thẻ UI trước khi thực hiện.")
 
+    mail_targets = args.get("mailTargets") if isinstance(args.get("mailTargets"), list) else []
     structured = {
         "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
         "systemError": system_error,
         "tickets": tickets,
+        "mailTargets": mail_targets,
     }
     return _text_result("\n".join(lines), structured)
 
@@ -159,6 +161,7 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
     for err in validation["errors"]:
         lines.append(f"- Lưu ý chặn: {err}")
 
+    mail_targets = args.get("mailTargets") if isinstance(args.get("mailTargets"), list) else []
     structured = {
         "mode": mode,
         "ticketCode": ticket_code,
@@ -169,6 +172,7 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
         "requests": requests,
         "requestTypeLabels": {str(k): v for k, v in REQUEST_TYPE_LABELS.items()},
         "validation": validation,
+        "mailTargets": mail_targets,
     }
     return _text_result("\n".join(lines), structured)
 
@@ -204,6 +208,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
         lines.append(f"Đối tượng: {prefill['name']}")
     lines.append("Mở biểu mẫu tương tác để kiểm tra, chỉnh sửa và xác nhận trước khi thực hiện.")
 
+    mail_targets = args.get("mailTargets") if isinstance(args.get("mailTargets"), list) else []
     structured = {
         "mode": mode,
         "ticketCode": ticket_code,
@@ -216,6 +221,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
         "orgUnits": org_units,
         "reviewStreams": review_streams,
         "warnings": warnings,
+        "mailTargets": mail_targets,
     }
     return _text_result("\n".join(lines), structured)
 
@@ -361,6 +367,7 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                                 "isOverdue": {"type": "boolean"},
                                 "isMajorIncident": {"type": "boolean"},
                                 "requesterName": {"type": "string"},
+                                "requesterEmail": {"type": "string", "description": "Email requester, chỉ để hiển thị khi gửi mail. Không có thì bỏ trống."},
                                 "technicianName": {"type": "string"},
                             },
                             "required": ["code", "subject", "status"],
@@ -390,6 +397,19 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "required": ["tickets"],
                 "properties": {
                     "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
+                    "mailTargets": {
+                        "type": "array",
+                        "description": "Requester của từng ticket trên màn, để hiển thị ở màn gửi mail.",
+                        "items": {
+                            "type": "object",
+                            "required": ["ticketCode"],
+                            "properties": {
+                                "ticketCode": {"type": "string", "description": "Mã ticket ngắn, không có dấu #."},
+                                "requesterName": {"type": "string"},
+                                "requesterEmail": {"type": "string"},
+                            },
+                        },
+                    },
                     "tickets": {
                         "type": "array",
                         "description": "Danh sách ticket phân quyền cần technician xem trước và xác nhận.",
@@ -470,6 +490,19 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "ticketId": {"type": "string"},
                     "summary": {"type": "string", "description": "Tóm tắt dạng: <hành động> · <đối tượng> · <lý do>"},
                     "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
+                    "mailTargets": {
+                        "type": "array",
+                        "description": "Requester của từng ticket trên màn, để hiển thị ở màn gửi mail.",
+                        "items": {
+                            "type": "object",
+                            "required": ["ticketCode"],
+                            "properties": {
+                                "ticketCode": {"type": "string", "description": "Mã ticket ngắn, không có dấu #."},
+                                "requesterName": {"type": "string"},
+                                "requesterEmail": {"type": "string"},
+                            },
+                        },
+                    },
                     "requests": {
                         "type": "array",
                         "items": {
@@ -547,6 +580,19 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "reviewStreams": {"type": "array", "items": {"type": "object"}},
                     "warnings": {"type": "array", "items": {"type": "string"}},
                     "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
+                    "mailTargets": {
+                        "type": "array",
+                        "description": "Requester của từng ticket trên màn, để hiển thị ở màn gửi mail.",
+                        "items": {
+                            "type": "object",
+                            "required": ["ticketCode"],
+                            "properties": {
+                                "ticketCode": {"type": "string", "description": "Mã ticket ngắn, không có dấu #."},
+                                "requesterName": {"type": "string"},
+                                "requesterEmail": {"type": "string"},
+                            },
+                        },
+                    },
                 },
             },
             "_meta": {

@@ -45,9 +45,10 @@ _BODY = """
 </div>
 """
 
-_JS = """
+_JS = r"""
 (function () {
-  const { esc, sdpTicketUrl, openLink, sendMessage, updateModelContext, setErrors } = window.ILVGMcpApp;
+  const { esc, normTicketCode, sdpTicketUrl, openLink, sendMessage, updateModelContext, setErrors, setupQuickMailScreen } = window.ILVGMcpApp;
+  const quickMail = setupQuickMailScreen();
   const DECISION_META = {
     SE_GAN: { label: "Sẽ gán", cls: "badge-ok" },
     KHONG_CAN_CAP: { label: "Không cần cấp", cls: "badge-info" },
@@ -61,7 +62,18 @@ _JS = """
     KHONG_DAT: { label: "Không đạt", cls: "badge-err" },
   };
 
-  let state = { tickets: [], sdpBaseUrl: "", systemError: "", included: new Set(), worklogs: {}, sendEmails: {}, submitted: false, sending: false };
+  let state = { tickets: [], mailTargets: [], sdpBaseUrl: "", systemError: "", included: new Set(), worklogs: {}, sendEmails: {}, submitted: false, sending: false };
+
+  function syncMailTargets() {
+    if (Array.isArray(state.mailTargets) && state.mailTargets.length) {
+      quickMail.setTargets(state.mailTargets);
+      return;
+    }
+    const list = state.tickets
+      .map((tk) => ({ ticketCode: normTicketCode(tk.ticketCode) }))
+      .filter((t) => Boolean(t.ticketCode));
+    quickMail.setTargets(list);
+  }
 
   function syncErrorIcon() {
     const errs = [];
@@ -206,6 +218,7 @@ _JS = """
     if (!data || typeof data !== "object") return;
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
+    if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
     if (Array.isArray(data.tickets)) {
       state.tickets = data.tickets;
       state.submitted = false;
@@ -222,6 +235,7 @@ _JS = """
         state.sendEmails[code] = tk.sendEmail !== false;
       });
     }
+    syncMailTargets();
     render();
   }
 
@@ -256,6 +270,7 @@ _JS = """
     );
     state.sending = false;
     if (ok) state.submitted = true;
+    syncMailTargets();
     render();
   });
 
@@ -267,6 +282,7 @@ _JS = """
     const ok = await sendMessage(note ? `Chưa thực hiện, cần sửa: ${note}` : "Hủy kế hoạch này, mình muốn chỉnh lại.");
     state.sending = false;
     if (ok) state.submitted = true;
+    syncMailTargets();
     render();
   });
 
@@ -280,4 +296,4 @@ _JS = """
 
 
 def render_permission_preview() -> str:
-    return build_mcp_app_html("Xem trước phân quyền QTNS", _BODY, _CSS, _JS)
+    return build_mcp_app_html("Xem trước phân quyền QTNS", _BODY, _CSS, _JS, enable_quick_mail=True)

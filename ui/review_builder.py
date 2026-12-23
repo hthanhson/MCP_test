@@ -59,9 +59,10 @@ _BODY = """
 </div>
 """
 
-_JS = """
+_JS = r"""
 (function () {
-  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
+  const { esc, normTicketCode, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors, setupQuickMailScreen } = window.ILVGMcpApp;
+  const quickMail = setupQuickMailScreen();
   const ROLE_LABELS = {
     nguoi_danh_gia: "Người đánh giá (QLTT)",
     nguoi_phe_duyet: "Người phê duyệt (CBLĐ)",
@@ -73,6 +74,7 @@ _JS = """
     ticketId: "",
     sdpBaseUrl: "",
     systemError: "",
+    mailTargets: [],
     checkPhases: [],
     orgUnits: [],
     reviewStreams: [
@@ -554,6 +556,15 @@ _JS = """
     }
   }
 
+  function syncMailTargets() {
+    if (Array.isArray(state.mailTargets) && state.mailTargets.length) {
+      quickMail.setTargets(state.mailTargets);
+      return;
+    }
+    const top = normTicketCode(state.ticketCode);
+    quickMail.setTargets(top ? [{ ticketCode: top }] : []);
+  }
+
   function applyData(data) {
     if (!data || typeof data !== "object") return;
     if (data.mode) state.mode = data.mode;
@@ -561,6 +572,7 @@ _JS = """
     if (data.ticketId !== undefined) state.ticketId = data.ticketId;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
+    if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
     if (Array.isArray(data.checkPhases)) state.checkPhases = data.checkPhases;
     if (Array.isArray(data.orgUnits)) state.orgUnits = data.orgUnits;
     if (Array.isArray(data.reviewStreams) && data.reviewStreams.length) state.reviewStreams = data.reviewStreams;
@@ -580,6 +592,7 @@ _JS = """
     renderTabs();
     renderAlerts();
     renderForm();
+    syncMailTargets();
     document.getElementById("rb-preview-area").innerHTML = "";
     document.getElementById("rb-confirm").disabled = true;
   }
@@ -694,4 +707,4 @@ _JS = """
 
 
 def render_review_builder() -> str:
-    return build_mcp_app_html("Quản lý đánh giá QTNS", _BODY, _CSS, _JS)
+    return build_mcp_app_html("Quản lý đánh giá QTNS", _BODY, _CSS, _JS, enable_quick_mail=True)

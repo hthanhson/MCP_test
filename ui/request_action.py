@@ -46,9 +46,10 @@ _BODY = """
 </div>
 """
 
-_JS = """
+_JS = r"""
 (function () {
-  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors } = window.ILVGMcpApp;
+  const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors, setupQuickMailScreen } = window.ILVGMcpApp;
+  const quickMail = setupQuickMailScreen();
   let state = {
     mode: "cap_nhat_yeu_cau",
     ticketCode: "",
@@ -56,12 +57,29 @@ _JS = """
     summary: "",
     sdpBaseUrl: "",
     systemError: "",
+    mailTargets: [],
     requests: [],
     requestTypeLabels: {},
     validation: { valid: false, errors: [], warnings: [] },
     submitted: false,
     sending: false,
   };
+
+  function syncMailTargets() {
+    if (Array.isArray(state.mailTargets) && state.mailTargets.length) {
+      quickMail.setTargets(state.mailTargets);
+      return;
+    }
+    const perRow = state.requests
+      .map((r) => normCode(r.ticketCode))
+      .filter(Boolean);
+    if (perRow.length) {
+      quickMail.setTargets(perRow.map((ticketCode) => ({ ticketCode })));
+      return;
+    }
+    const top = normCode(state.ticketCode);
+    quickMail.setTargets(top ? [{ ticketCode: top }] : []);
+  }
 
   function normCode(raw) {
     return String(raw || "").trim().replace(/^#+/, "");
@@ -291,6 +309,7 @@ _JS = """
     if (data.summary !== undefined) state.summary = data.summary;
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
+    if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
     if (Array.isArray(data.requests)) {
       state.requests = data.requests.map((r) => Object.assign({}, r));
       state.submitted = false;
@@ -298,6 +317,7 @@ _JS = """
     }
     if (data.requestTypeLabels) state.requestTypeLabels = data.requestTypeLabels;
     if (data.validation) state.validation = data.validation;
+    syncMailTargets();
     renderTable();
   }
 
@@ -349,4 +369,4 @@ _JS = """
 
 
 def render_request_action() -> str:
-    return build_mcp_app_html("Xử lý yêu cầu ILVG", _BODY, _CSS, _JS)
+    return build_mcp_app_html("Xử lý yêu cầu ILVG", _BODY, _CSS, _JS, enable_quick_mail=True)

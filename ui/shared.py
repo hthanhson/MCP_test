@@ -481,23 +481,193 @@ tbody tr.selected { background: var(--accent-soft); }
   transform: translateY(0);
   pointer-events: auto;
 }
+
+.act-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.icon-btn {
+  position: relative;
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.icon-btn svg { width: 18px; height: 18px; display: block; }
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--accent);
+  border-color: var(--border);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--accent);
+}
+.icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.icon-btn.hdr-icon {
+  min-width: 28px;
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+.icon-btn.hdr-icon svg { width: 15px; height: 15px; }
+.icon-btn.hdr-icon:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+.icon-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+.icon-btn[data-tip]:hover::after,
+.icon-btn[data-tip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+.icon-btn.hdr-icon[data-tip]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.act-spacer {
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.ilvg-popover {
+  position: absolute;
+  z-index: 900;
+  width: min(420px, calc(100vw - 16px));
+  max-width: 420px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pop-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pop-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.qm-to {
+  font-size: 12.5px;
+  color: var(--text);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.qm-note {
+  font-size: 11.5px;
+  color: var(--warn-fg);
+  margin-top: 3px;
+}
+.qm-err {
+  font-size: 11.5px;
+  color: var(--err-fg);
+  font-weight: 600;
+  margin-top: 3px;
+}
+.input.input-err {
+  border-color: var(--err-fg);
+  box-shadow: 0 0 0 2px var(--err-bg);
+}
+.qm-body {
+  min-height: 152px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.qm-screen-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 """
 
-SHARED_JS = f"""
-(function () {{
-  const PROTOCOL_VERSION = "{MCP_APPS_PROTOCOL_VERSION}";
-  const DEFAULT_SDP_URL = "{SDP_REQUEST_URL_TEMPLATE}";
+SHARED_JS = (
+    r"""
+(function () {
+  const PROTOCOL_VERSION = "__PROTOCOL_VERSION__";
+  const DEFAULT_SDP_URL = "__DEFAULT_SDP_URL__";
+  const DEFAULT_MAIL_BODY = "Kính gửi anh/chị:\n\nRegards,";
+  const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+
+  const ICONS = {
+    playCircle: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 8.5v7l5.5-3.5Z" fill="currentColor"/></svg>',
+    retryArrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 4v4.7h4.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    envelope: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m3.5 7 8.5 6 8.5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    checkCircle: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8.2 12.2 2.6 2.6 5-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    backArrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6 9 12l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    closeX: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  };
 
   let nextId = 1;
   const pending = new Map();
-  let hostContext = {{ theme: "light", displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }};
+  let hostContext = { theme: "light", displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] };
   let initialized = false;
   let sizeTimer = null;
   let lastW = 0;
   let lastH = 0;
-  let callbacks = {{}};
+  let callbacks = {};
+  let savedBodyMinHeight = null;
 
-  function esc(val) {{
+  function esc(val) {
     if (val === null || val === undefined) return "";
     return String(val)
       .replace(/&/g, "&amp;")
@@ -505,73 +675,293 @@ SHARED_JS = f"""
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
-  }}
+  }
 
-  function safeHttpUrl(url) {{
-    try {{
+  function normTicketCode(raw) {
+    return String(raw || "").trim().replace(/^#+/, "");
+  }
+
+  function sanitizeDelims(text) {
+    return String(text || "").replace(/<<</g, "«").replace(/>>>/g, "»");
+  }
+
+  function parseCc(raw) {
+    const tokens = String(raw || "")
+      .split(/[,;\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const seen = new Set();
+    const list = [];
+    const invalid = [];
+    tokens.forEach((tok) => {
+      const key = tok.toLowerCase();
+      if (!EMAIL_RE.test(tok)) {
+        if (!seen.has("inv:" + key)) {
+          seen.add("inv:" + key);
+          invalid.push(tok);
+        }
+        return;
+      }
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(tok);
+      }
+    });
+    return { list, invalid, normalized: list.join(", ") };
+  }
+
+  function isDefaultBody(body) {
+    return String(body || "").replace(/\r\n/g, "\n").trim() === DEFAULT_MAIL_BODY.trim();
+  }
+
+  function canSendQuickMailDraft(draft) {
+    if (!draft || draft.sent || draft.sending) return false;
+    const body = String(draft.body || "");
+    if (!body.trim() || isDefaultBody(body)) return false;
+    const cc = parseCc(draft.ccRaw || "");
+    if (cc.invalid.length > 0) return false;
+    return true;
+  }
+
+  function formatRecipientLabel(target) {
+    const name = String((target && target.requesterName) || "").trim();
+    const email = String((target && target.requesterEmail) || "").trim();
+    if (email && name) return `${name} (${email})`;
+    if (email) return email;
+    return "Requester của ticket (email lấy từ ticket khi gửi)";
+  }
+
+  function renderMailFormHtml(prefix, target, draft, opts) {
+    const dis = draft && (draft.sent || draft.sending) ? "disabled" : "";
+    const ccInfo = parseCc((draft && draft.ccRaw) || "");
+    const recipient = formatRecipientLabel(target);
+    const showSentBanner = Boolean(draft && draft.sent);
+    const ccErrText = ccInfo.invalid.length ? `Email không hợp lệ: ${ccInfo.invalid.join(", ")}` : "";
+    return `
+      ${showSentBanner ? `<div class="banner banner-ok">Đã chuyển cho agent.</div>` : ""}
+      <div class="field">
+        <label>Tới</label>
+        <div class="qm-to">${esc(recipient)}</div>
+      </div>
+      <div class="field">
+        <label for="${prefix}-cc">CC (không bắt buộc)</label>
+        <input type="text" id="${prefix}-cc" class="input ${ccErrText ? "input-err" : ""}" value="${esc((draft && draft.ccRaw) || "")}" placeholder="b@example.com, c@example.com" ${dis} />
+        <div class="qm-err" id="${prefix}-cc-err" style="display:${ccErrText ? "block" : "none"}">${esc(ccErrText)}</div>
+        <div class="qm-note" id="${prefix}-cc-note" style="display:${ccInfo.list.length ? "block" : "none"}">Mail có CC gửi từ hộp thư chung qua Outlook. Thư trả lời về hộp thư đó, không về ticket.</div>
+      </div>
+      <div class="field">
+        <label for="${prefix}-subject">Tiêu đề (không bắt buộc)</label>
+        <input type="text" id="${prefix}-subject" class="input" value="${esc((draft && draft.subject) || "")}" placeholder='Để trống: tự đặt "Re: ..."' ${dis} />
+      </div>
+      <div class="field">
+        <label for="${prefix}-body">Nội dung</label>
+        <textarea id="${prefix}-body" class="textarea qm-body" rows="8" ${dis}>${esc(draft && draft.body !== undefined ? draft.body : DEFAULT_MAIL_BODY)}</textarea>
+      </div>
+    `;
+  }
+
+  function bindMailForm(prefix, draft, sendBtnEl, onChange) {
+    const ccEl = document.getElementById(prefix + "-cc");
+    const ccErrEl = document.getElementById(prefix + "-cc-err");
+    const ccNoteEl = document.getElementById(prefix + "-cc-note");
+    const subjEl = document.getElementById(prefix + "-subject");
+    const bodyEl = document.getElementById(prefix + "-body");
+
+    function syncValidation(heightChanged) {
+      const cc = parseCc(draft.ccRaw || "");
+      const hasErr = cc.invalid.length > 0;
+      const errWasVisible = ccErrEl ? ccErrEl.style.display !== "none" : false;
+      const noteWasVisible = ccNoteEl ? ccNoteEl.style.display !== "none" : false;
+      if (ccEl) ccEl.classList.toggle("input-err", hasErr);
+      if (ccErrEl) {
+        ccErrEl.textContent = hasErr ? `Email không hợp lệ: ${cc.invalid.join(", ")}` : "";
+        ccErrEl.style.display = hasErr ? "block" : "none";
+      }
+      if (ccNoteEl) {
+        ccNoteEl.style.display = cc.list.length > 0 ? "block" : "none";
+      }
+      if (sendBtnEl) {
+        sendBtnEl.disabled = !canSendQuickMailDraft(draft);
+      }
+      const layoutChanged = Boolean(heightChanged) || errWasVisible !== hasErr || noteWasVisible !== (cc.list.length > 0);
+      if (layoutChanged && typeof onChange === "function") onChange();
+    }
+
+    if (ccEl) {
+      ccEl.addEventListener("input", () => {
+        draft.ccRaw = ccEl.value;
+        syncValidation();
+      });
+      ccEl.addEventListener("blur", () => {
+        const cc = parseCc(ccEl.value);
+        if (cc.invalid.length === 0 && ccEl.value.trim()) {
+          draft.ccRaw = cc.normalized;
+          ccEl.value = cc.normalized;
+        }
+        syncValidation();
+      });
+    }
+    if (subjEl) {
+      subjEl.addEventListener("input", () => {
+        draft.subject = subjEl.value;
+      });
+    }
+    if (bodyEl) {
+      bodyEl.addEventListener("input", () => {
+        draft.body = bodyEl.value;
+        syncValidation();
+      });
+    }
+    syncValidation();
+  }
+
+  function buildQuickMailMessage(ticketCode, draft) {
+    const code = normTicketCode(ticketCode);
+    const cc = parseCc(draft.ccRaw || "");
+    const cleanSubj = sanitizeDelims(draft.subject || "").trim();
+    const cleanBody = sanitizeDelims(draft.body || "");
+    const subjLabel = cleanSubj || "để trống";
+    const meta = cc.list.length
+      ? `cc: ${cc.list.join(", ")}; tiêu đề: ${subjLabel}`
+      : `tiêu đề: ${subjLabel}`;
+    return {
+      text: `Gửi mail cho requester ticket #${code} (${meta}):\n<<<\n${cleanBody}\n>>>`,
+      context: {
+        confirmed: true,
+        action: "gui_mail_nhanh",
+        ticketCode: code,
+        cc: cc.list,
+        subject: cleanSubj,
+        body: cleanBody,
+      },
+    };
+  }
+
+  async function sendQuickMail(ticketCode, draft) {
+    const code = normTicketCode(ticketCode);
+    const payload = buildQuickMailMessage(code, draft);
+    await updateModelContext(
+      `Technician chuyển yêu cầu gửi mail cho requester ticket #${code}`,
+      payload.context
+    );
+    return sendMessage(payload.text, true);
+  }
+
+  function restoreBodyMinHeight() {
+    if (savedBodyMinHeight !== null && document.body) {
+      document.body.style.minHeight = savedBodyMinHeight;
+      savedBodyMinHeight = null;
+      notifySize(true);
+    }
+  }
+
+  function positionOverlay(overlayEl, anchorEl) {
+    if (!overlayEl || !anchorEl) return;
+    if (savedBodyMinHeight === null) {
+      savedBodyMinHeight = document.body.style.minHeight || "";
+    }
+    // Temporarily measure overlay at origin
+    overlayEl.style.top = "0px";
+    overlayEl.style.left = "0px";
+    const aRect = anchorEl.getBoundingClientRect();
+    const oRect = overlayEl.getBoundingClientRect();
+    const scrollX = window.scrollX || document.documentElement.scrollLeft || 0;
+    const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    const docW = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0, 320);
+    const margin = 8;
+
+    let left = aRect.right + scrollX - oRect.width;
+    if (left < margin + scrollX) left = margin + scrollX;
+    if (left + oRect.width > docW + scrollX - margin) {
+      left = Math.max(margin + scrollX, docW + scrollX - oRect.width - margin);
+    }
+
+    const spaceBelow = (document.documentElement.clientHeight || window.innerHeight || 0) - aRect.bottom;
+    const spaceAbove = aRect.top;
+    let top = aRect.bottom + scrollY + 6;
+    if (spaceBelow < oRect.height + 16 && spaceAbove >= oRect.height + 16) {
+      top = aRect.top + scrollY - oRect.height - 6;
+    }
+    if (top < margin) top = margin;
+
+    overlayEl.style.left = Math.round(left) + "px";
+    overlayEl.style.top = Math.round(top) + "px";
+
+    const neededH = Math.ceil(top + oRect.height + 20);
+    const curBodyH = Math.ceil(document.body.getBoundingClientRect().height || 0);
+    if (neededH > curBodyH) {
+      document.body.style.minHeight = neededH + "px";
+    }
+    notifySize(true);
+  }
+
+  function safeHttpUrl(url) {
+    try {
       const u = new URL(String(url));
       if (u.protocol === "https:" || u.protocol === "http:") return u.toString();
-    }} catch (_e) {{}}
+    } catch (_e) {}
     return "";
-  }}
+  }
 
-  function sdpTicketUrl(ticketId, template) {{
+  function sdpTicketUrl(ticketId, template) {
     const id = String(ticketId || "").trim();
     if (!id) return "";
     const tpl = template || DEFAULT_SDP_URL;
-    return safeHttpUrl(tpl.replace("{{id}}", encodeURIComponent(id)));
-  }}
+    return safeHttpUrl(tpl.replace("{id}", encodeURIComponent(id)));
+  }
 
-  function post(msg) {{
-    if (window.parent && window.parent !== window) {{
+  function post(msg) {
+    if (window.parent && window.parent !== window) {
       window.parent.postMessage(msg, "*");
-    }}
-  }}
+    }
+  }
 
-  function request(method, params) {{
-    return new Promise((resolve, reject) => {{
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
       const id = nextId++;
-      const timer = setTimeout(() => {{
-        if (pending.has(id)) {{
+      const timer = setTimeout(() => {
+        if (pending.has(id)) {
           pending.delete(id);
           reject(new Error("Host timeout for " + method));
-        }}
-      }}, 20000);
-      pending.set(id, {{ resolve, reject, timer }});
-      post({{ jsonrpc: "2.0", id, method, params: params || {{}} }});
-    }});
-  }}
+        }
+      }, 20000);
+      pending.set(id, { resolve, reject, timer });
+      post({ jsonrpc: "2.0", id, method, params: params || {} });
+    });
+  }
 
-  function notify(method, params) {{
-    post({{ jsonrpc: "2.0", method, params: params || {{}} }});
-  }}
+  function notify(method, params) {
+    post({ jsonrpc: "2.0", method, params: params || {} });
+  }
 
-  function applyHostContext(ctx) {{
+  function applyHostContext(ctx) {
     if (!ctx || typeof ctx !== "object") return;
-    hostContext = Object.assign({{}}, hostContext, ctx);
-    if (ctx.theme === "dark" || ctx.theme === "light") {{
+    hostContext = Object.assign({}, hostContext, ctx);
+    if (ctx.theme === "dark" || ctx.theme === "light") {
       document.documentElement.setAttribute("data-theme", ctx.theme);
-    }}
-    if (ctx.styles && ctx.styles.variables && typeof ctx.styles.variables === "object") {{
+    }
+    if (ctx.styles && ctx.styles.variables && typeof ctx.styles.variables === "object") {
       const root = document.documentElement;
-      Object.entries(ctx.styles.variables).forEach(([k, v]) => {{
-        if (k.startsWith("--") && typeof v === "string") {{
+      Object.entries(ctx.styles.variables).forEach(([k, v]) => {
+        if (k.startsWith("--") && typeof v === "string") {
           root.style.setProperty(k, v);
-        }}
-      }});
-    }}
-    const dmBtn = document.getElementById("btn-display-mode");
-    if (dmBtn) {{
-      const isFull = hostContext.displayMode === "fullscreen";
-      dmBtn.textContent = isFull ? "Thu gọn" : "Toàn màn hình";
-      dmBtn.title = isFull ? "Chuyển về chế độ inline" : "Mở rộng toàn màn hình ở side pane";
-    }}
-    if (typeof callbacks.onContextChange === "function") {{
+        }
+      });
+    }
+    const isFull = hostContext.displayMode === "fullscreen";
+    ["btn-display-mode", "btn-display-mode-mail"].forEach((id) => {
+      const dmBtn = document.getElementById(id);
+      if (dmBtn) {
+        dmBtn.textContent = isFull ? "Thu gọn" : "Toàn màn hình";
+        dmBtn.title = isFull ? "Chuyển về chế độ inline" : "Mở rộng toàn màn hình ở side pane";
+      }
+    });
+    if (typeof callbacks.onContextChange === "function") {
       callbacks.onContextChange(hostContext);
-    }}
-  }}
+    }
+  }
 
-  function notifySize(force) {{
+  function notifySize(force) {
     const el = document.documentElement;
     const body = document.body;
     const w = Math.ceil(Math.max(el.scrollWidth || 0, body ? body.scrollWidth : 0));
@@ -579,182 +969,178 @@ SHARED_JS = f"""
     if (!force && Math.abs(w - lastW) < 2 && Math.abs(h - lastH) < 2) return;
     lastW = w;
     lastH = h;
-    notify("ui/notifications/size-changed", {{ width: w, height: h }});
-  }}
+    notify("ui/notifications/size-changed", { width: w, height: h });
+  }
 
-  function scheduleSize() {{
+  function scheduleSize() {
     if (sizeTimer) clearTimeout(sizeTimer);
     sizeTimer = setTimeout(() => notifySize(false), 60);
-  }}
+  }
 
-  function showToast(text, isError) {{
+  function showToast(text, isError) {
     const t = document.getElementById("ilvg-toast");
     if (!t) return;
     t.textContent = text;
     t.className = "toast show" + (isError ? " err" : "");
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => {{ t.className = "toast"; }}, 4200);
+    showToast._timer = setTimeout(() => { t.className = "toast"; }, 4200);
     scheduleSize();
-  }}
+  }
 
-  function parseToolResult(params) {{
+  function parseToolResult(params) {
     if (!params || typeof params !== "object") return null;
-    if (params.structuredContent && typeof params.structuredContent === "object") {{
+    if (params.structuredContent && typeof params.structuredContent === "object") {
       return params.structuredContent;
-    }}
-    if (Array.isArray(params.content)) {{
-      for (const block of params.content) {{
-        if (block && block.type === "text" && typeof block.text === "string") {{
-          try {{
+    }
+    if (Array.isArray(params.content)) {
+      for (const block of params.content) {
+        if (block && block.type === "text" && typeof block.text === "string") {
+          try {
             const parsed = JSON.parse(block.text);
             if (parsed && typeof parsed === "object") return parsed;
-          }} catch (_e) {{}}
-        }}
-      }}
-    }}
+          } catch (_e) {}
+        }
+      }
+    }
     return null;
-  }}
+  }
 
-  function onMessage(event) {{
+  function onMessage(event) {
     const msg = event.data;
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
 
-    // Response to our request
-    if (Object.prototype.hasOwnProperty.call(msg, "id") && !msg.method) {{
+    if (Object.prototype.hasOwnProperty.call(msg, "id") && !msg.method) {
       const entry = pending.get(msg.id);
-      if (entry) {{
+      if (entry) {
         pending.delete(msg.id);
         clearTimeout(entry.timer);
         if (msg.error) entry.reject(new Error(msg.error.message || "RPC error"));
         else entry.resolve(msg.result);
-      }}
+      }
       return;
-    }}
+    }
 
-    // Host -> App request requiring reply
-    if (msg.method === "ui/resource-teardown") {{
-      post({{ jsonrpc: "2.0", id: msg.id, result: {{}} }});
+    if (msg.method === "ui/resource-teardown") {
+      post({ jsonrpc: "2.0", id: msg.id, result: {} });
       return;
-    }}
+    }
 
-    // Host -> App notifications
-    if (msg.method === "ui/notifications/host-context-changed") {{
+    if (msg.method === "ui/notifications/host-context-changed") {
       applyHostContext(msg.params);
       return;
-    }}
-    if (msg.method === "ui/notifications/tool-input") {{
-      if (typeof callbacks.onToolInput === "function") {{
-        callbacks.onToolInput((msg.params && msg.params.arguments) || {{}});
-      }}
+    }
+    if (msg.method === "ui/notifications/tool-input") {
+      if (typeof callbacks.onToolInput === "function") {
+        callbacks.onToolInput((msg.params && msg.params.arguments) || {});
+      }
       scheduleSize();
       return;
-    }}
-    if (msg.method === "ui/notifications/tool-result") {{
+    }
+    if (msg.method === "ui/notifications/tool-result") {
       const data = parseToolResult(msg.params);
-      if (typeof callbacks.onToolResult === "function") {{
+      if (typeof callbacks.onToolResult === "function") {
         callbacks.onToolResult(data, msg.params);
-      }}
+      }
       scheduleSize();
       return;
-    }}
-  }}
+    }
+  }
 
-  async function init(opts) {{
-    callbacks = opts || {{}};
+  async function init(opts) {
+    callbacks = opts || {};
     window.addEventListener("message", onMessage);
 
-    if (typeof ResizeObserver !== "undefined" && document.body) {{
+    if (typeof ResizeObserver !== "undefined" && document.body) {
       new ResizeObserver(scheduleSize).observe(document.body);
-    }}
+    }
 
-    try {{
-      const res = await request("ui/initialize", {{
-        appInfo: {{ name: callbacks.appName || "ilvg-mcp-app", version: "1.0.0" }},
-        appCapabilities: {{ availableDisplayModes: ["inline", "fullscreen"] }},
+    try {
+      const res = await request("ui/initialize", {
+        appInfo: { name: callbacks.appName || "ilvg-mcp-app", version: "1.0.0" },
+        appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
         protocolVersion: PROTOCOL_VERSION,
-      }});
+      });
       initialized = true;
       if (res && res.hostContext) applyHostContext(res.hostContext);
-      notify("ui/notifications/initialized", {{}});
-    }} catch (_err) {{
-      // Host unavailable (e.g. opened standalone in browser)
+      notify("ui/notifications/initialized", {});
+    } catch (_err) {
       initialized = false;
-    }}
+    }
     scheduleSize();
-  }}
+  }
 
-  async function callTool(name, args) {{
-    const res = await request("tools/call", {{ name, arguments: args || {{}} }});
+  async function callTool(name, args) {
+    const res = await request("tools/call", { name, arguments: args || {} });
     return parseToolResult(res) || res;
-  }}
+  }
 
-  async function readResource(uri) {{
-    return request("resources/read", {{ uri }});
-  }}
+  async function readResource(uri) {
+    return request("resources/read", { uri });
+  }
 
-  async function sendMessage(text) {{
-    const payload = {{
+  async function sendMessage(text, suppressDefaultToast) {
+    const payload = {
       role: "user",
-      content: [{{ type: "text", text: String(text) }}],
-    }};
-    try {{
+      content: [{ type: "text", text: String(text) }],
+    };
+    try {
       const res = await request("ui/message", payload);
-      if (res && res.isError) {{
+      if (res && res.isError) {
         showToast("Host từ chối gửi tin nhắn.", true);
         return false;
-      }}
-      showToast("Đã gửi yêu cầu vào cuộc trò chuyện.");
+      }
+      if (!suppressDefaultToast) showToast("Đã gửi yêu cầu vào cuộc trò chuyện.");
       return true;
-    }} catch (err) {{
+    } catch (err) {
       showToast("Không gửi được tin nhắn: " + err.message, true);
       return false;
-    }}
-  }}
+    }
+  }
 
-  async function updateModelContext(text, structuredContent) {{
-    const params = {{}};
-    if (text) params.content = [{{ type: "text", text: String(text) }}];
-    if (structuredContent && typeof structuredContent === "object") {{
+  async function updateModelContext(text, structuredContent) {
+    const params = {};
+    if (text) params.content = [{ type: "text", text: String(text) }];
+    if (structuredContent && typeof structuredContent === "object") {
       params.structuredContent = structuredContent;
-    }}
-    try {{
+    }
+    try {
       await request("ui/update-model-context", params);
       return true;
-    }} catch (_e) {{
+    } catch (_e) {
       return false;
-    }}
-  }}
+    }
+  }
 
-  async function openLink(url) {{
+  async function openLink(url) {
     const safe = safeHttpUrl(url);
-    if (!safe) {{
+    if (!safe) {
       showToast("Liên kết không hợp lệ (chỉ hỗ trợ HTTP/HTTPS).", true);
       return false;
-    }}
-    try {{
-      const res = await request("ui/open-link", {{ url: safe }});
-      if (res && res.isError) {{
+    }
+    try {
+      const res = await request("ui/open-link", { url: safe });
+      if (res && res.isError) {
         showToast("Host không cho phép mở liên kết ngoài.", true);
         return false;
-      }}
+      }
       return true;
-    }} catch (_e) {{
+    } catch (_e) {
       showToast("Không mở được liên kết qua host.", true);
       return false;
-    }}
-  }}
+    }
+  }
 
-  async function toggleDisplayMode() {{
+  async function toggleDisplayMode() {
     const target = hostContext.displayMode === "fullscreen" ? "inline" : "fullscreen";
-    try {{
-      const res = await request("ui/request-display-mode", {{ mode: target }});
-      applyHostContext({{ displayMode: (res && res.mode) || target }});
-    }} catch (_e) {{
+    try {
+      const res = await request("ui/request-display-mode", { mode: target });
+      applyHostContext({ displayMode: (res && res.mode) || target });
+    } catch (_e) {
       showToast("Host hiện chưa hỗ trợ đổi chế độ hiển thị.", true);
-    }}
-  }}
+    }
+  }
 
-  function setErrors(list) {{
+  function setErrors(list) {
     const btn = document.getElementById("ilvg-err-btn");
     const tip = document.getElementById("ilvg-err-tip");
     const cnt = document.getElementById("ilvg-err-count");
@@ -763,28 +1149,191 @@ SHARED_JS = f"""
     const errs = (Array.isArray(list) ? list : [list])
       .map((e) => String(e || "").trim())
       .filter(Boolean);
-    if (!errs.length) {{
+    if (!errs.length) {
       btn.className = "err-icon-btn";
       btn.setAttribute("aria-label", "Không có lỗi");
       cnt.textContent = "";
       icon.innerHTML = `<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m8.5 12.5 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
       tip.className = "err-tooltip";
       tip.innerHTML = `<div class="err-tooltip-title">Trạng thái: Bình thường</div><div>Không ghi nhận lỗi hệ thống.</div>`;
-    }} else {{
+    } else {
       btn.className = "err-icon-btn has-error";
-      btn.setAttribute("aria-label", `Có ${{errs.length}} lỗi — rê chuột để xem chi tiết`);
+      btn.setAttribute("aria-label", `Có ${errs.length} lỗi — rê chuột để xem chi tiết`);
       cnt.textContent = String(errs.length);
       icon.innerHTML = `<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v4M12 17h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`;
       tip.className = "err-tooltip has-error";
       tip.innerHTML =
-        `<div class="err-tooltip-title">Phát hiện ${{errs.length}} lỗi:</div>` +
-        errs.map((e) => `<div class="err-tooltip-item">• ${{esc(e)}}</div>`).join("");
-    }}
-  }}
+        `<div class="err-tooltip-title">Phát hiện ${errs.length} lỗi:</div>` +
+        errs.map((e) => `<div class="err-tooltip-item">• ${esc(e)}</div>`).join("");
+    }
+  }
 
-  window.ILVGMcpApp = {{
+  function setupQuickMailScreen() {
+    const mainView = document.getElementById("ilvg-main-view");
+    const mailView = document.getElementById("ilvg-mail-view");
+    const openBtn = document.getElementById("btn-quick-mail");
+    if (!mainView || !mailView || !openBtn) {
+      return { setTargets: () => {} };
+    }
+
+    let targets = [];
+    let drafts = {};
+    let activeCode = "";
+    let isOpen = false;
+    let savedScrollY = 0;
+
+    function getOrCreateDraft(code) {
+      if (!drafts[code]) {
+        drafts[code] = { ccRaw: "", subject: "", body: DEFAULT_MAIL_BODY, sent: false, sending: false };
+      }
+      return drafts[code];
+    }
+
+    function renderMailScreen() {
+      if (!targets.length) return;
+      if (!targets.some((t) => t.ticketCode === activeCode)) {
+        activeCode = targets[0].ticketCode;
+      }
+      const activeTarget = targets.find((t) => t.ticketCode === activeCode) || targets[0];
+      const draft = getOrCreateDraft(activeTarget.ticketCode);
+      const isFull = hostContext.displayMode === "fullscreen";
+      const selectorHtml = targets.length === 1
+        ? `<div class="qm-to"><strong>Ticket #${esc(activeTarget.ticketCode)}</strong></div>`
+        : `<div class="field"><label for="qms-ticket-sel">Ticket</label>
+            <select id="qms-ticket-sel" class="select">
+              ${targets.map((t) => {
+                const d = drafts[t.ticketCode];
+                const tag = d && d.sent ? " (Đã chuyển cho agent)" : "";
+                return `<option value="${esc(t.ticketCode)}" ${t.ticketCode === activeCode ? "selected" : ""}>#${esc(t.ticketCode)}${tag}</option>`;
+              }).join("")}
+            </select>
+          </div>`;
+
+      mailView.innerHTML = `
+        <div class="header">
+          <div class="qm-screen-head-left">
+            <button type="button" class="icon-btn hdr-icon" id="qms-back-top" aria-label="Quay lại" data-tip="Quay lại">${ICONS.backArrow}</button>
+            <h1 class="header-title">Gửi mail cho requester</h1>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-sm" id="btn-display-mode-mail">${isFull ? "Thu gọn" : "Toàn màn hình"}</button>
+          </div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:9px">
+          ${selectorHtml}
+          ${renderMailFormHtml("qms", activeTarget, draft)}
+        </div>
+        <div class="footer-bar">
+          <span class="footer-meta">${draft.sent ? "Đã chuyển cho agent" : "Bấm Gửi mail sẽ chuyển cho agent gửi ngay"}</span>
+          <div class="btn-row">
+            <button type="button" class="btn" id="qms-back-btn">Quay lại</button>
+            <button type="button" class="btn btn-primary" id="qms-send-btn" disabled>Gửi mail</button>
+          </div>
+        </div>
+      `;
+
+      const dmMail = document.getElementById("btn-display-mode-mail");
+      if (dmMail) dmMail.addEventListener("click", toggleDisplayMode);
+      document.getElementById("qms-back-top").addEventListener("click", closeScreen);
+      document.getElementById("qms-back-btn").addEventListener("click", closeScreen);
+
+      const sel = document.getElementById("qms-ticket-sel");
+      if (sel) {
+        sel.addEventListener("change", () => {
+          activeCode = sel.value;
+          renderMailScreen();
+          notifySize(true);
+        });
+      }
+
+      const sendBtn = document.getElementById("qms-send-btn");
+      bindMailForm("qms", draft, sendBtn);
+
+      sendBtn.addEventListener("click", async () => {
+        if (!canSendQuickMailDraft(draft)) return;
+        draft.sending = true;
+        sendBtn.disabled = true;
+        const ok = await sendQuickMail(activeTarget.ticketCode, draft);
+        draft.sending = false;
+        if (ok) {
+          draft.sent = true;
+          closeScreen();
+          showToast("Đã chuyển mail cho agent gửi");
+        } else {
+          renderMailScreen();
+        }
+      });
+    }
+
+    function openScreen() {
+      if (!targets.length || isOpen) return;
+      savedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      isOpen = true;
+      mainView.style.display = "none";
+      mailView.style.display = "flex";
+      mailView.style.flexDirection = "column";
+      mailView.style.gap = "12px";
+      renderMailScreen();
+      window.scrollTo(0, 0);
+      notifySize(true);
+    }
+
+    function closeScreen() {
+      if (!isOpen) return;
+      isOpen = false;
+      mailView.style.display = "none";
+      mainView.style.display = "flex";
+      mainView.style.flexDirection = "column";
+      mainView.style.gap = "12px";
+      window.scrollTo(0, savedScrollY);
+      openBtn.focus();
+      notifySize(true);
+    }
+
+    openBtn.addEventListener("click", openScreen);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && isOpen) {
+        ev.preventDefault();
+        closeScreen();
+      }
+    });
+
+    function setTargets(list) {
+      const seen = new Set();
+      targets = [];
+      (Array.isArray(list) ? list : []).forEach((item) => {
+        const code = normTicketCode(item && item.ticketCode);
+        if (!code || seen.has(code)) return;
+        seen.add(code);
+        targets.push({
+          ticketCode: code,
+          requesterName: String((item && item.requesterName) || "").trim(),
+          requesterEmail: String((item && item.requesterEmail) || "").trim(),
+        });
+      });
+      openBtn.style.display = targets.length ? "inline-flex" : "none";
+      if (!targets.length && isOpen) closeScreen();
+      if (isOpen && targets.length) renderMailScreen();
+    }
+
+    return { setTargets, isOpen: () => isOpen, close: closeScreen };
+  }
+
+  window.ILVGMcpApp = {
     init,
     esc,
+    normTicketCode,
+    ICONS,
+    DEFAULT_MAIL_BODY,
+    sanitizeDelims,
+    parseCc,
+    canSendQuickMailDraft,
+    renderMailFormHtml,
+    bindMailForm,
+    sendQuickMail,
+    positionOverlay,
+    restoreBodyMinHeight,
+    setupQuickMailScreen,
     safeHttpUrl,
     sdpTicketUrl,
     callTool,
@@ -798,9 +1347,12 @@ SHARED_JS = f"""
     setErrors,
     getHostContext: () => hostContext,
     isInitialized: () => initialized,
-  }};
-}})();
+  };
+})();
 """
+    .replace("__PROTOCOL_VERSION__", MCP_APPS_PROTOCOL_VERSION)
+    .replace("__DEFAULT_SDP_URL__", SDP_REQUEST_URL_TEMPLATE)
+)
 
 
 ERROR_ICON_HTML = (
@@ -820,17 +1372,42 @@ ERROR_ICON_HTML = (
 )
 
 
-def build_mcp_app_html(title: str, body_html: str, app_css: str, app_js: str) -> str:
+QUICK_MAIL_BTN_HTML = (
+    '<button type="button" class="icon-btn hdr-icon" id="btn-quick-mail" '
+    'style="display:none" aria-label="Gửi mail cho requester" data-tip="Gửi mail cho requester">'
+    '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+    '<path d="m3.5 7 8.5 6 8.5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    '</svg>'
+    '</button>'
+)
+
+
+def build_mcp_app_html(
+    title: str,
+    body_html: str,
+    app_css: str,
+    app_js: str,
+    enable_quick_mail: bool = False,
+) -> str:
     """Wrap body, styles, and script into a valid standalone MCP App HTML document."""
     safe_title = escape(title)
     if "<!--err-icon-->" in body_html:
         body_html = body_html.replace("<!--err-icon-->", ERROR_ICON_HTML, 1)
     elif 'id="btn-display-mode"' in body_html:
+        insert = ERROR_ICON_HTML + ("\n    " + QUICK_MAIL_BTN_HTML if enable_quick_mail else "")
         body_html = body_html.replace(
             '<button type="button" class="btn btn-sm" id="btn-display-mode"',
-            ERROR_ICON_HTML + '\n    <button type="button" class="btn btn-sm" id="btn-display-mode"',
+            insert + '\n    <button type="button" class="btn btn-sm" id="btn-display-mode"',
             1,
         )
+    if enable_quick_mail:
+        content_html = (
+            f'<div id="ilvg-main-view" style="display:flex;flex-direction:column;gap:12px">\n    {body_html}\n    </div>'
+            '\n    <div id="ilvg-mail-view" style="display:none"></div>'
+        )
+    else:
+        content_html = body_html
     return f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -842,7 +1419,7 @@ def build_mcp_app_html(title: str, body_html: str, app_css: str, app_js: str) ->
 </head>
 <body>
   <div class="app-shell">
-    {body_html}
+    {content_html}
     <div id="ilvg-toast" class="toast" role="status" aria-live="polite"></div>
   </div>
   <script>{SHARED_JS}</script>
