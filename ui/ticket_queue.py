@@ -57,8 +57,25 @@ _CSS = """
 .pg-btn svg { width: 15px; height: 15px; display: block; }
 .pg-ellipsis { color: var(--text-muted); cursor: default; user-select: none; }
 .row-locked { opacity: 0.82; }
-.act-col { text-align: right; white-space: nowrap; }
+.tq-table { width: 100%; table-layout: fixed; }
+.tq-table th, .tq-table td { vertical-align: middle; }
+.tq-col-chk { width: 34px; text-align: center; padding-left: 6px; padding-right: 4px; }
+.tq-col-code { width: 80px; }
+.tq-col-desc { width: auto; }
+.tq-col-ps { width: 112px; text-align: center; }
+.tq-col-st { width: 114px; text-align: center; }
+.tq-col-due { width: 98px; text-align: center; white-space: normal; word-break: break-word; }
+.tq-col-act { width: 116px; text-align: center; white-space: nowrap; }
+.tq-table thead th.tq-col-chk,
+.tq-table thead th.tq-col-ps,
+.tq-table thead th.tq-col-st,
+.tq-table thead th.tq-col-due,
+.tq-table thead th.tq-col-act { text-align: center; }
+.tq-table td.tq-col-ps .pdetail { margin: 3px auto 0; max-width: 100%; text-align: center; }
 .act-dash { color: var(--text-subtle); padding: 0 8px; display: inline-block; }
+.tq-table .chk { vertical-align: middle; margin: 0; }
+.tq-table .desc { max-width: none; }
+.tq-table .badge { vertical-align: middle; }
 """
 
 _BODY = """
@@ -90,16 +107,16 @@ _BODY = """
 </div>
 
 <div class="table-wrap">
-  <table>
+  <table class="tq-table">
     <thead>
       <tr>
-        <th style="width:32px"><input type="checkbox" id="tq-select-all" class="chk" title="Chọn tất cả dòng khả dụng trên trang này" /></th>
-        <th>Mã</th>
-        <th>Tiêu đề &amp; Mô tả</th>
-        <th>Trạng thái</th>
-        <th>Tình trạng ticket</th>
-        <th>Hạn xử lý</th>
-        <th style="text-align:right">Thao tác</th>
+        <th class="tq-col-chk"><input type="checkbox" id="tq-select-all" class="chk" title="Chọn tất cả dòng khả dụng trên trang này" /></th>
+        <th class="tq-col-code">Mã</th>
+        <th class="tq-col-desc">Tiêu đề &amp; Mô tả</th>
+        <th class="tq-col-ps">Trạng thái</th>
+        <th class="tq-col-st">Tình trạng ticket</th>
+        <th class="tq-col-due">Hạn xử lý</th>
+        <th class="tq-col-act">Thao tác</th>
       </tr>
     </thead>
     <tbody id="tq-tbody">
@@ -511,7 +528,7 @@ _JS = r"""
       ? `<button type="button" class="icon-btn tq-act-mail" data-code="${esc(code)}" aria-label="${esc("Gửi mail cho requester #" + code)}" data-tip="${esc("Gửi mail cho requester #" + code)}" ${dis}>${ICONS.envelope}</button>`
       : `<span class="act-spacer" aria-hidden="true"></span>`;
     const closeHtml = caps.showClose
-      ? `<button type="button" class="icon-btn tq-act-close" data-code="${esc(code)}" aria-label="${esc("Đóng ticket #" + code)}" data-tip="${esc("Đóng ticket #" + code)}" ${dis}>${ICONS.checkCircle}</button>`
+      ? `<button type="button" class="icon-btn tq-act-close" data-code="${esc(code)}" aria-label="${esc("Đóng ticket #" + code)}" data-tip="${esc("Đóng ticket #" + code)}" ${dis}>${ICONS.closeX}</button>`
       : `<span class="act-spacer" aria-hidden="true"></span>`;
     return `<div class="act-group">${procHtml}${mailHtml}${closeHtml}</div>`;
   }
@@ -572,25 +589,25 @@ _JS = r"""
         if (t.isOverdue) flags.push(`<span class="badge badge-err">Quá hạn</span>`);
         if (t.isMajorIncident) flags.push(`<span class="badge badge-err">Major</span>`);
         return `<tr class="${isSel ? "selected" : ""} ${isUrg ? "row-urgent" : ""} ${!caps.canSelect ? "row-locked" : ""}">
-          <td><input type="checkbox" class="chk tq-row-chk" data-code="${esc(code)}" ${isSel ? "checked" : ""} ${chkDisabled ? "disabled" : ""} /></td>
-          <td>
+          <td class="tq-col-chk"><input type="checkbox" class="chk tq-row-chk" data-code="${esc(code)}" ${isSel ? "checked" : ""} ${chkDisabled ? "disabled" : ""} /></td>
+          <td class="tq-col-code">
             ${url
               ? `<button type="button" class="link-btn tq-open" data-url="${esc(url)}">#${esc(code)}</button>`
               : `<strong>#${esc(code)}</strong>`}
             ${flags.length ? `<div style="margin-top:4px;display:flex;gap:3px;flex-wrap:wrap">${flags.join("")}</div>` : ""}
           </td>
-          <td>
+          <td class="tq-col-desc">
             <div class="subj">${esc(t.subject || "(Không tiêu đề)")}</div>
             ${desc ? `<div class="desc">${esc(desc)}</div>` : ""}
             ${t.requesterName ? `<div class="muted" style="font-size:11px;margin-top:2px">Người gửi: ${esc(t.requesterName)}</div>` : ""}
           </td>
-          <td>
+          <td class="tq-col-ps">
             <span class="badge ${pMeta.cls}">${esc(pMeta.label)}</span>
             ${t.processDetail ? `<div class="pdetail">${esc(t.processDetail)}</div>` : ""}
           </td>
-          <td><span class="badge ${statusBadge(t.status)}">${esc(t.status || "-")}</span></td>
-          <td class="mono muted">${esc(t.dueBy || "-")}</td>
-          <td class="act-col">${renderActionCell(t, code, caps)}</td>
+          <td class="tq-col-st"><span class="badge ${statusBadge(t.status)}">${esc(t.status || "-")}</span></td>
+          <td class="tq-col-due mono muted">${esc(t.dueBy || "-")}</td>
+          <td class="tq-col-act">${renderActionCell(t, code, caps)}</td>
         </tr>`;
       }).join("");
     }
