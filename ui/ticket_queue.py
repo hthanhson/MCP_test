@@ -9,53 +9,6 @@ _CSS = """
 .pdetail { font-size: 11px; color: var(--text-muted); margin-top: 3px; max-width: 190px; }
 .chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent); }
 .chk:disabled { cursor: not-allowed; }
-.pager {
-  display: inline-flex;
-  align-items: stretch;
-  flex-wrap: nowrap;
-}
-.pg-btn, .pg-ellipsis {
-  min-width: 34px;
-  height: 34px;
-  padding: 0 9px;
-  margin-left: -1px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-}
-.pg-btn:first-child, .pg-ellipsis:first-child {
-  margin-left: 0;
-  border-top-left-radius: 3px;
-  border-bottom-left-radius: 3px;
-}
-.pg-btn:last-child, .pg-ellipsis:last-child {
-  border-top-right-radius: 3px;
-  border-bottom-right-radius: 3px;
-}
-.pg-btn { cursor: pointer; transition: background 0.12s ease; }
-.pg-btn:hover:not(:disabled):not(.active) { background: var(--bg-hover); }
-.pg-btn.active {
-  position: relative;
-  z-index: 1;
-  background: #2fa4f5;
-  border-color: #2fa4f5;
-  color: #ffffff;
-  font-weight: 700;
-}
-:root[data-theme="dark"] .pg-btn.active {
-  background: #2b8fe0;
-  border-color: #2b8fe0;
-  color: #ffffff;
-}
-.pg-btn svg { width: 15px; height: 15px; display: block; }
-.pg-ellipsis { color: var(--text-muted); cursor: default; user-select: none; }
 .row-locked { opacity: 0.82; }
 .tq-table { width: 100%; table-layout: fixed; }
 .tq-table th, .tq-table td { vertical-align: middle; }
@@ -146,6 +99,7 @@ _JS = r"""
     renderMailFormHtml,
     bindMailForm,
     sendQuickMail,
+    renderPager,
     positionOverlay,
     restoreBodyMinHeight,
     sdpTicketUrl,
@@ -461,59 +415,6 @@ _JS = r"""
     noBtn.focus();
   }
 
-  function buildPageItems(current, total) {
-    if (total <= 5) {
-      const arr = [];
-      for (let i = 1; i <= total; i++) arr.push(i);
-      return arr;
-    }
-    if (current <= 2) return [1, 2, "...", total];
-    if (current === 3) return [1, 2, 3, 4, "...", total];
-    if (current >= total - 1) return [1, "...", total - 1, total];
-    if (current === total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
-    return [1, "...", current - 1, current, current + 1, "...", total];
-  }
-
-  function renderPager(totalPages) {
-    const pager = document.getElementById("tq-pager");
-    const items = buildPageItems(state.currentPage, totalPages);
-    const parts = [];
-    if (state.currentPage > 1) {
-      parts.push(
-        `<button type="button" class="pg-btn" data-page="${state.currentPage - 1}" aria-label="Trang trước">` +
-        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
-        `</button>`
-      );
-    }
-    items.forEach((it) => {
-      if (it === "...") {
-        parts.push(`<span class="pg-ellipsis" aria-hidden="true">...</span>`);
-      } else {
-        const active = it === state.currentPage;
-        parts.push(
-          `<button type="button" class="pg-btn ${active ? "active" : ""}" data-page="${it}" ${active ? 'aria-current="page"' : ""}>${it}</button>`
-        );
-      }
-    });
-    if (state.currentPage < totalPages) {
-      parts.push(
-        `<button type="button" class="pg-btn" data-page="${state.currentPage + 1}" aria-label="Trang sau">` +
-        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
-        `</button>`
-      );
-    }
-    pager.innerHTML = parts.join("");
-    pager.querySelectorAll(".pg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = Number(btn.getAttribute("data-page"));
-        if (!Number.isFinite(p) || p === state.currentPage || p < 1 || p > totalPages) return;
-        closeActiveOverlay(false);
-        state.currentPage = p;
-        render();
-      });
-    });
-  }
-
   function renderActionCell(t, code, caps) {
     if (caps.closed) {
       return `<span class="act-dash">-</span>`;
@@ -612,7 +513,11 @@ _JS = r"""
       }).join("");
     }
 
-    renderPager(totalPages);
+    renderPager(document.getElementById("tq-pager"), state.currentPage, totalPages, (p) => {
+      closeActiveOverlay(false);
+      state.currentPage = p;
+      render();
+    });
     const loadMoreBtn = document.getElementById("tq-load-more");
     loadMoreBtn.style.display = state.hasMore ? "inline-flex" : "none";
     loadMoreBtn.disabled = state.loadMoreSent || state.sending;

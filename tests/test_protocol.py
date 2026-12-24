@@ -154,20 +154,22 @@ def test_tool_schemas_copilot_studio_compatible():
 def test_tools_list_and_ui_resources_contract():
     _, tools_resp, _ = _rpc("tools/list")
     tools = tools_resp["result"]["tools"]
-    assert len(tools) == 9
+    assert len(tools) == 10
 
     ui_tools = [t for t in tools if t["_meta"]["ui"].get("resourceUri")]
     app_only = [t for t in tools if t["_meta"]["ui"].get("visibility") == ["app"]]
-    assert len(ui_tools) == 6
+    assert len(ui_tools) == 7
     assert len(app_only) == 3
 
     tool_names = {t["name"] for t in tools}
     assert "ilvg_mail_preview" in tool_names
+    assert "ilvg_close_ticket" in tool_names
 
     _, res_list_resp, _ = _rpc("resources/list")
     resources = res_list_resp["result"]["resources"]
-    assert len(resources) == len(UI_URIS) == 6
+    assert len(resources) == len(UI_URIS) == 7
     assert UI_URIS["mail_preview"] in {r["uri"] for r in resources}
+    assert UI_URIS["close_ticket"] in {r["uri"] for r in resources}
 
     for uri in UI_URIS.values():
         status, read_resp, _ = _rpc("resources/read", {"uri": uri})
@@ -287,10 +289,11 @@ def test_tool_calls_end_to_end():
 
     _, r3, _ = _rpc("tools/call", {"name": "ilvg_list_templates", "arguments": {}})
     tpl_tools = {t["tool"] for t in r3["result"]["structuredContent"]["templates"]}
-    assert len(tpl_tools) == 6
+    assert len(tpl_tools) == 7
     assert "ilvg_mail_preview" in tpl_tools
+    assert "ilvg_close_ticket" in tpl_tools
 
-    # All 6 UI tools must accept systemError, return it in structuredContent + fallback text,
+    # All 7 UI tools must accept systemError, return it in structuredContent + fallback text,
     # and embed the shared header error icon + hover tooltip
     for tool_name, extra_args, uri in [
         ("ilvg_ticket_queue", {"tickets": []}, UI_URIS["ticket_queue"]),
@@ -298,6 +301,7 @@ def test_tool_calls_end_to_end():
         ("ilvg_request_action_preview", {"mode": "cap_nhat_yeu_cau", "requests": []}, UI_URIS["request_action"]),
         ("ilvg_review_builder", {"mode": "create_form"}, UI_URIS["review_builder"]),
         ("ilvg_mail_preview", {"mails": []}, UI_URIS["mail_preview"]),
+        ("ilvg_close_ticket", {"tickets": []}, UI_URIS["close_ticket"]),
         ("ilvg_status_dashboard", {"results": []}, UI_URIS["status_dashboard"]),
     ]:
         err_msg = "Mã CSRF không khớp, cần cập nhật tham số csrf của connector ilvg-admin-connector-v2."
@@ -351,10 +355,130 @@ def test_tool_calls_end_to_end():
         ("ilvg_permission_preview", "tickets"),
         ("ilvg_request_action_preview", "requests"),
         ("ilvg_mail_preview", "mails"),
+        ("ilvg_close_ticket", "tickets"),
         ("ilvg_status_dashboard", "results"),
     ]:
         _, empty_resp, _ = _rpc("tools/call", {"name": tool_name, "arguments": {}})
         assert empty_resp["result"]["structuredContent"][field] == []
+
+
+def test_close_ticket_rules_and_fallbacks():
+    # All 9 rules + normalization + dedupe + order preservation + Closed kept + Resolved selectable
+    _, resp, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {
+                "tickets": [
+                    {"code": " #900001 ", "subject": "Rule 1 closeStatus", "status": "Open", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG"},
+                    {"code": "900001", "subject": "Duplicate skipped", "status": "Open", "processStatus": "DA_XU_LY"},
+                    {"code": "", "subject": "Blank code skipped"},
+                    {"code": "900002", "subject": "Rule 1 Closed", "status": "closed", "processStatus": "DA_XU_LY"},
+                    {"code": "900003", "subject": "Rule 2 Canceled", "status": "Cancelled", "processStatus": "DA_XU_LY"},
+                    {"code": "900004", "subject": "Rule 3 KHONG_RO", "status": "Open", "closeStatus": "KHONG_RO", "closeDetail": "Hết thời gian chờ"},
+                    {"code": "900005", "subject": "Rule 4 LOI", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn"},
+                    {"code": "900006", "subject": "Rule 5 Resolved DA_XU_LY", "status": "Resolved", "processStatus": "DA_XU_LY"},
+                    {"code": "900007", "subject": "Rule 6 CHO_XAC_NHAN", "status": "Open", "processStatus": "CHO_XAC_NHAN"},
+                    {"code": "900008", "subject": "Rule 7 CAN_BAN_XEM", "status": "Open", "processStatus": "CAN_BAN_XEM"},
+                    {"code": "900009", "subject": "Rule 8 LOI", "status": "Open", "processStatus": "LOI"},
+                    {"code": "900010", "subject": "Rule 9 unknown", "status": "Open", "processStatus": "LA_HOAC", "closeStatus": "KHONG_HOP_LE"},
+                ]
+            },
+        },
+    )
+    sc = resp["result"]["structuredContent"]
+    assert sc["title"] == "Đóng ticket"
+    assert sc["pageSize"] == 15
+    assert sc["maxSelect"] == 10
+    rows = {r["code"]: r for r in sc["tickets"]}
+    assert list(rows.keys()) == [f"90000{i}" for i in range(1, 10)] + ["900010"]
+    assert rows["900001"]["subject"] == "Rule 1 closeStatus"
+    assert (rows["900001"]["selectable"], rows["900001"]["preselected"], rows["900001"]["warning"]) == (False, False, "")
+    assert (rows["900002"]["selectable"], rows["900002"]["preselected"], rows["900002"]["warning"]) == (False, False, "")
+    assert (rows["900003"]["selectable"], rows["900003"]["preselected"], rows["900003"]["warning"]) == (False, False, "Ticket đã hủy")
+    assert (rows["900004"]["selectable"], rows["900004"]["preselected"], rows["900004"]["warning"]) == (False, False, "Chưa rõ đã đóng chưa, kiểm tra trên ServiceDesk Plus")
+    assert (rows["900005"]["selectable"], rows["900005"]["preselected"], rows["900005"]["warning"]) == (True, False, "")
+    assert (rows["900006"]["selectable"], rows["900006"]["preselected"], rows["900006"]["warning"]) == (True, True, "")
+    assert (rows["900007"]["selectable"], rows["900007"]["preselected"], rows["900007"]["warning"]) == (True, False, "Còn việc chờ xác nhận hoặc chờ gửi mail")
+    assert (rows["900008"]["selectable"], rows["900008"]["preselected"], rows["900008"]["warning"]) == (True, False, "Agent chưa xử lý, cần bạn xem")
+    assert (rows["900009"]["selectable"], rows["900009"]["preselected"], rows["900009"]["warning"]) == (True, False, "Agent xử lý bị lỗi")
+    assert (rows["900010"]["selectable"], rows["900010"]["preselected"], rows["900010"]["warning"]) == (True, False, "Chưa xử lý")
+    assert rows["900010"]["processStatus"] == "CHUA_XU_LY"
+    assert rows["900010"]["closeStatus"] == "CHO_DONG"
+
+    # Single ticket in rules 5..9 -> preselected=True, warning kept
+    _, single_resp, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {"tickets": [{"code": "900099", "subject": "Một ticket", "status": "Open", "processStatus": "CHUA_XU_LY"}]},
+        },
+    )
+    one = single_resp["result"]["structuredContent"]["tickets"][0]
+    assert one["selectable"] is True
+    assert one["preselected"] is True
+    assert one["warning"] == "Chưa xử lý"
+
+    # 20 DA_XU_LY tickets with maxSelect=10 -> only first 10 preselected
+    many = [{"code": str(910000 + i), "subject": f"T{i}", "status": "Open", "processStatus": "DA_XU_LY"} for i in range(20)]
+    _, many_resp, _ = _rpc("tools/call", {"name": "ilvg_close_ticket", "arguments": {"tickets": many, "maxSelect": 10}})
+    many_rows = many_resp["result"]["structuredContent"]["tickets"]
+    assert [r["preselected"] for r in many_rows] == [True] * 10 + [False] * 10
+
+    # Selection-mode fallback text format
+    _, sel_fb, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {
+                "tickets": [
+                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "processStatus": "DA_XU_LY"},
+                    {"code": "900002", "subject": "Mở khóa công", "processStatus": "DA_XU_LY"},
+                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "processStatus": "CAN_BAN_XEM"},
+                ]
+            },
+        },
+    )
+    assert sel_fb["result"]["content"][0]["text"] == (
+        "Chọn ticket cần đóng (3 ticket):\n"
+        "- #900001 · Hủy đơn nghỉ phép · Đã xử lý\n"
+        "- #900002 · Mở khóa công · Đã xử lý\n"
+        "- #900003 · Lỗi ảnh đại diện · Cần bạn xem"
+    )
+
+    # Result-mode fallback text format (at least one closeStatus != CHO_DONG)
+    _, res_fb, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {
+                "tickets": [
+                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "status": "Closed", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG"},
+                    {"code": "900002", "subject": "Phân quyền QTNS", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn"},
+                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "status": "Open", "processStatus": "CAN_BAN_XEM", "closeStatus": "CHO_DONG"},
+                ]
+            },
+        },
+    )
+    assert res_fb["result"]["content"][0]["text"] == (
+        "Đã đóng 1/3 ticket:\n"
+        "- #900001 · Đã đóng\n"
+        "- #900002 · Chưa đóng được: Ticket không gán cho bạn\n"
+        "- #900003 · Chưa đóng"
+    )
+
+    # HTML safety checks on ui://ilvg/close-ticket.html
+    _, rr, _ = _rpc("resources/read", {"uri": UI_URIS["close_ticket"]})
+    html = rr["result"]["contents"][0]["text"]
+    assert "localStorage" not in html
+    assert "sessionStorage" not in html
+    assert "alert(" not in html
+    assert "confirm(" not in html
+    assert "prompt(" not in html
+    assert "<form" not in html.lower()
+    assert 'id="ct-confirm-strip"' in html
+    assert "Đồng ý đóng các ticket:" in html
+    assert "Chưa đóng ticket nào." in html
 
 
 def test_live_http_server_and_api_key_auth():
@@ -368,8 +492,8 @@ def test_live_http_server_and_api_key_auth():
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["uiResourcesCount"] == 6
-            assert data["toolsCount"] == 9
+            assert data["uiResourcesCount"] == 7
+            assert data["toolsCount"] == 10
 
         # /preview returns host test console HTML (no mock-args endpoint)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/preview") as resp:
@@ -412,7 +536,7 @@ def test_live_http_server_and_api_key_auth():
         with urllib.request.urlopen(req_ok) as resp:
             assert resp.status == 200
             payload = json.loads(resp.read().decode("utf-8"))
-            assert len(payload["result"]["tools"]) == 9
+            assert len(payload["result"]["tools"]) == 10
     finally:
         httpd.shutdown()
         httpd.server_close()

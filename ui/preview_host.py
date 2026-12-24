@@ -65,8 +65,11 @@ def render_preview_host() -> str:
         <option value="ilvg_request_action_preview">3. Xử lý đơn ILVG (ilvg_request_action_preview)</option>
         <option value="ilvg_review_builder">4. Kỳ, Biểu mẫu &amp; Pool KPI (ilvg_review_builder)</option>
         <option value="ilvg_mail_preview">5. Xem &amp; gửi mail requester (ilvg_mail_preview)</option>
-        <option value="ilvg_status_dashboard">6. Báo cáo kết quả (ilvg_status_dashboard)</option>
+        <option value="ilvg_close_ticket">6. Đóng ticket SDP (ilvg_close_ticket)</option>
+        <option value="ilvg_status_dashboard">7. Báo cáo kết quả (ilvg_status_dashboard)</option>
       </select>
+      <button type="button" id="btn-sample-a" style="display:none">Mẫu A</button>
+      <button type="button" id="btn-sample-b" style="display:none">Mẫu B</button>
       <button type="button" class="primary" id="btn-load">Chạy Tool &amp; Render UI</button>
       <button type="button" id="btn-theme">Dark Mode</button>
       <button type="button" id="btn-clear-log">Xóa log</button>
@@ -98,7 +101,22 @@ def render_preview_host() -> str:
       ilvg_request_action_preview: { mode: "cap_nhat_yeu_cau", requests: [] },
       ilvg_review_builder: { mode: "create_form" },
       ilvg_mail_preview: { title: "Mail chờ gửi cho requester", mails: [] },
+      ilvg_close_ticket: {
+        tickets: [
+          { code: "900001", id: "100000000000001", subject: "Hủy đơn nghỉ phép", requesterName: "Nguyễn A", requesterEmail: "a@example.com", status: "Open", processStatus: "DA_XU_LY", processDetail: "Đã hủy 2 đơn, đã gửi mail", resolution: "Đã hủy 2 đơn", mailSent: true },
+          { code: "900002", id: "100000000000002", subject: "Phân quyền QTNS", requesterName: "Lê C", requesterEmail: "c@example.com", status: "Resolved", processStatus: "DA_XU_LY", processDetail: "Đã có quyền, không cần cấp", resolution: "", mailSent: false },
+          { code: "900003", id: "100000000000003", subject: "Lỗi ảnh đại diện", requesterName: "Trần B", requesterEmail: "b@example.com", status: "Open", processStatus: "CAN_BAN_XEM", processDetail: "Kiểm tra lỗi ảnh trên giao diện" },
+          { code: "900004", id: "100000000000004", subject: "Mở khóa công", requesterName: "Phạm D", status: "Open", processStatus: "CHO_XAC_NHAN", processDetail: "Đã mở khóa 1 đơn, chờ gửi mail" },
+        ],
+      },
       ilvg_status_dashboard: { title: "Kết quả xử lý ILVG", results: [] },
+    };
+    const CLOSE_SAMPLE_B = {
+      tickets: [
+        { code: "900001", subject: "Hủy đơn nghỉ phép", status: "Closed", processStatus: "DA_XU_LY", closeStatus: "DA_DONG" },
+        { code: "900002", subject: "Phân quyền QTNS", status: "Resolved", processStatus: "DA_XU_LY", closeStatus: "LOI", closeDetail: "Ticket không gán cho bạn" },
+        { code: "900003", subject: "Lỗi ảnh đại diện", status: "Open", processStatus: "CAN_BAN_XEM", closeStatus: "KHONG_RO", closeDetail: "Hết thời gian chờ" },
+      ],
     };
 
     const frame = document.getElementById("app-frame");
@@ -120,6 +138,9 @@ def render_preview_host() -> str:
 
     function setDefaultArgs() {
       argsInput.value = JSON.stringify(EMPTY_SCHEMAS[toolSelect.value] || {}, null, 2);
+      const isClose = toolSelect.value === "ilvg_close_ticket";
+      document.getElementById("btn-sample-a").style.display = isClose ? "inline-block" : "none";
+      document.getElementById("btn-sample-b").style.display = isClose ? "inline-block" : "none";
     }
 
     async function mcpCall(method, params) {
@@ -240,6 +261,14 @@ def render_preview_host() -> str:
       sendToFrame({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme } });
     });
     document.getElementById("btn-clear-log").addEventListener("click", () => { logBody.innerHTML = ""; });
+    document.getElementById("btn-sample-a").addEventListener("click", () => {
+      argsInput.value = JSON.stringify(EMPTY_SCHEMAS.ilvg_close_ticket, null, 2);
+      loadTool();
+    });
+    document.getElementById("btn-sample-b").addEventListener("click", () => {
+      argsInput.value = JSON.stringify(CLOSE_SAMPLE_B, null, 2);
+      loadTool();
+    });
 
     setDefaultArgs();
     loadTool();

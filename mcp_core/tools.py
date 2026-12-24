@@ -310,6 +310,150 @@ def _handle_build_form_config(args: dict[str, Any]) -> dict[str, Any]:
     return _text_result(msg, res)
 
 
+def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
+    title = str(args.get("title") or "Đóng ticket").strip() or "Đóng ticket"
+    page_size = min(50, max(1, int(args.get("pageSize") or 15)))
+    max_select = min(50, max(1, int(args.get("maxSelect") or 10)))
+    system_error = str(args.get("systemError") or "").strip()
+    raw_tickets = args.get("tickets")
+    if not isinstance(raw_tickets, list):
+        raw_tickets = []
+
+    valid_ps = {"CHUA_XU_LY", "CHO_XAC_NHAN", "DA_XU_LY", "CAN_BAN_XEM", "LOI"}
+    valid_cs = {"CHO_DONG", "DA_DONG", "LOI", "KHONG_RO"}
+    ps_labels = {
+        "CHUA_XU_LY": "Chưa xử lý",
+        "CHO_XAC_NHAN": "Chờ xác nhận",
+        "DA_XU_LY": "Đã xử lý",
+        "CAN_BAN_XEM": "Cần bạn xem",
+        "LOI": "Lỗi",
+    }
+
+    seen: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+    rule_indices: list[int] = []
+
+    for raw in raw_tickets:
+        if not isinstance(raw, dict):
+            continue
+        code = str(raw.get("code") or "").strip().lstrip("#").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+
+        ps = str(raw.get("processStatus") or "CHUA_XU_LY").strip().upper()
+        if ps not in valid_ps:
+            ps = "CHUA_XU_LY"
+        cs = str(raw.get("closeStatus") or "CHO_DONG").strip().upper()
+        if cs not in valid_cs:
+            cs = "CHO_DONG"
+        st_lower = str(raw.get("status") or "").strip().lower()
+
+        # Exact 9-rule top-to-bottom evaluation
+        if cs == "DA_DONG" or st_lower == "closed":
+            rule_idx, selectable, preselected, warning = 1, False, False, ""
+        elif st_lower in ("canceled", "cancelled"):
+            rule_idx, selectable, preselected, warning = 2, False, False, "Ticket đã hủy"
+        elif cs == "KHONG_RO":
+            rule_idx, selectable, preselected, warning = (
+                3,
+                False,
+                False,
+                "Chưa rõ đã đóng chưa, kiểm tra trên ServiceDesk Plus",
+            )
+        elif cs == "LOI":
+            rule_idx, selectable, preselected, warning = 4, True, False, ""
+        elif ps == "DA_XU_LY":
+            rule_idx, selectable, preselected, warning = 5, True, True, ""
+        elif ps == "CHO_XAC_NHAN":
+            rule_idx, selectable, preselected, warning = (
+                6,
+                True,
+                False,
+                "Còn việc chờ xác nhận hoặc chờ gửi mail",
+            )
+        elif ps == "CAN_BAN_XEM":
+            rule_idx, selectable, preselected, warning = (
+                7,
+                True,
+                False,
+                "Agent chưa xử lý, cần bạn xem",
+            )
+        elif ps == "LOI":
+            rule_idx, selectable, preselected, warning = 8, True, False, "Agent xử lý bị lỗi"
+        else:
+            rule_idx, selectable, preselected, warning = 9, True, False, "Chưa xử lý"
+
+        item: dict[str, Any] = {
+            "code": code,
+            "id": str(raw.get("id") or "").strip(),
+            "subject": str(raw.get("subject") or "").strip(),
+            "description": str(raw.get("description") or "").strip(),
+            "requesterName": str(raw.get("requesterName") or "").strip(),
+            "requesterEmail": str(raw.get("requesterEmail") or "").strip(),
+            "status": str(raw.get("status") or "").strip(),
+            "processStatus": ps,
+            "processDetail": str(raw.get("processDetail") or "").strip(),
+            "resolution": str(raw.get("resolution") or "").strip(),
+            "mailSent": bool(raw.get("mailSent", False)),
+            "closeStatus": cs,
+            "closeDetail": str(raw.get("closeDetail") or "").strip(),
+            "selectable": selectable,
+            "preselected": preselected,
+            "warning": warning,
+        }
+        normalized.append(item)
+        rule_indices.append(rule_idx)
+
+    # Single-ticket rule: rules 5..9 become preselected=True (warning preserved)
+    if len(normalized) == 1 and rule_indices[0] >= 5:
+        normalized[0]["preselected"] = True
+
+    # Cap preselected count at max_select
+    pre_count = 0
+    for item in normalized:
+        if item["preselected"]:
+            if pre_count < max_select:
+                pre_count += 1
+            else:
+                item["preselected"] = False
+
+    is_result_mode = any(item["closeStatus"] != "CHO_DONG" for item in normalized)
+    if is_result_mode:
+        closed_ok = sum(
+            1 for item in normalized if item["closeStatus"] == "DA_DONG" or item["status"].lower() == "closed"
+        )
+        lines = [f"Đã đóng {closed_ok}/{len(normalized)} ticket:"]
+        for item in normalized:
+            if item["closeStatus"] == "DA_DONG" or item["status"].lower() == "closed":
+                lines.append(f"- #{item['code']} · Đã đóng")
+            elif item["closeStatus"] == "LOI":
+                detail = item["closeDetail"]
+                lines.append(f"- #{item['code']} · Chưa đóng được" + (f": {detail}" if detail else ""))
+            elif item["closeStatus"] == "KHONG_RO":
+                detail = item["closeDetail"] or item["warning"]
+                lines.append(f"- #{item['code']} · Chưa rõ kết quả" + (f": {detail}" if detail else ""))
+            else:
+                lines.append(f"- #{item['code']} · Chưa đóng")
+    else:
+        lines = [f"Chọn ticket cần đóng ({len(normalized)} ticket):"]
+        for item in normalized:
+            subj = item["subject"] or "(Không tiêu đề)"
+            lines.append(f"- #{item['code']} · {subj} · {ps_labels.get(item['processStatus'], 'Chưa xử lý')}")
+    if system_error:
+        lines.append(f"Lỗi: {system_error}")
+
+    structured = {
+        "title": title,
+        "sdpBaseUrl": SDP_REQUEST_URL_TEMPLATE,
+        "pageSize": page_size,
+        "maxSelect": max_select,
+        "systemError": system_error,
+        "tickets": normalized,
+    }
+    return _text_result("\n".join(lines), structured)
+
+
 def _handle_list_templates(_args: dict[str, Any]) -> dict[str, Any]:
     templates = [
         {"tool": "ilvg_ticket_queue", "uri": UI_URIS["ticket_queue"], "label": "Danh sách & chọn nhiều ticket SDP"},
@@ -317,6 +461,7 @@ def _handle_list_templates(_args: dict[str, Any]) -> dict[str, Any]:
         {"tool": "ilvg_request_action_preview", "uri": UI_URIS["request_action"], "label": "Xử lý đơn ILVG & mở khóa công"},
         {"tool": "ilvg_review_builder", "uri": UI_URIS["review_builder"], "label": "Kỳ đánh giá, Biểu mẫu & Pool KPI"},
         {"tool": "ilvg_mail_preview", "uri": UI_URIS["mail_preview"], "label": "Xem, sửa, chọn & gửi mail requester"},
+        {"tool": "ilvg_close_ticket", "uri": UI_URIS["close_ticket"], "label": "Chọn & xác nhận đóng ticket SDP"},
         {"tool": "ilvg_status_dashboard", "uri": UI_URIS["status_dashboard"], "label": "Báo cáo kết quả xử lý"},
     ]
     return _text_result(
@@ -654,6 +799,67 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
     ),
     (
         {
+            "name": "ilvg_close_ticket",
+            "title": "Đóng ticket SDP",
+            "description": (
+                "Hiện màn chọn và xác nhận đóng ticket ServiceDesk Plus, dùng cho một hoặc nhiều ticket. "
+                "Gọi khi technician yêu cầu đóng ticket. Gọi tool này CHƯA đóng ticket nào: chỉ đóng sau khi "
+                'nhận tin nhắn "Đồng ý đóng các ticket: ...". Đóng xong thì gọi lại với đủ danh sách cũ kèm '
+                "closeStatus để báo kết quả. Không dùng để liệt kê hay xử lý ticket (dùng ilvg_ticket_queue)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "required": ["tickets"],
+                "properties": {
+                    "title": {"type": "string", "description": "Tiêu đề màn. Mặc định: Đóng ticket"},
+                    "tickets": {
+                        "type": "array",
+                        "description": "Các ticket cần đóng, tối đa 50. Khi báo kết quả thì truyền lại đủ danh sách cũ kèm closeStatus.",
+                        "items": {
+                            "type": "object",
+                            "required": ["code"],
+                            "properties": {
+                                "code": {"type": "string", "description": "Mã ticket ngắn, không kèm dấu #"},
+                                "id": {"type": "string", "description": "ID dài của ticket trên ServiceDesk Plus"},
+                                "subject": {"type": "string"},
+                                "description": {"type": "string"},
+                                "requesterName": {"type": "string"},
+                                "requesterEmail": {"type": "string"},
+                                "status": {"type": "string", "description": "Trạng thái thật trên ServiceDesk Plus"},
+                                "processStatus": {
+                                    "type": "string",
+                                    "enum": ["CHUA_XU_LY", "CHO_XAC_NHAN", "DA_XU_LY", "CAN_BAN_XEM", "LOI"],
+                                },
+                                "processDetail": {"type": "string", "description": "Một câu kết quả agent đã làm"},
+                                "resolution": {
+                                    "type": "string",
+                                    "description": "Kết quả xử lý sẽ ghi khi đóng. Để trống nếu ticket đã có kết quả xử lý",
+                                },
+                                "mailSent": {"type": "boolean", "description": "true nếu đã gửi mail báo requester"},
+                                "closeStatus": {
+                                    "type": "string",
+                                    "enum": ["CHO_DONG", "DA_DONG", "LOI", "KHONG_RO"],
+                                },
+                                "closeDetail": {"type": "string", "description": "Lý do chưa đóng được hoặc chưa rõ kết quả"},
+                            },
+                        },
+                    },
+                    "pageSize": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "maxSelect": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "systemError": {"type": "string"},
+                },
+            },
+            "_meta": {
+                "ui": {
+                    "resourceUri": UI_URIS["close_ticket"],
+                    "visibility": ["model", "app"],
+                }
+            },
+        },
+        _handle_close_ticket,
+    ),
+    (
+        {
             "name": "ilvg_status_dashboard",
             "title": "Báo cáo kết quả xử lý ILVG",
             "description": (
@@ -824,6 +1030,14 @@ def get_ui_resources_metadata() -> list[dict[str, Any]]:
             "name": "ilvg-mail-preview",
             "title": "Xem & gửi mail requester",
             "description": "Giao diện xem, sửa, chọn và xác nhận gửi mail cho requester.",
+            "mimeType": MCP_APPS_MIME_TYPE,
+            "_meta": {"ui": meta_ui},
+        },
+        {
+            "uri": UI_URIS["close_ticket"],
+            "name": "ilvg-close-ticket",
+            "title": "Đóng ticket SDP",
+            "description": "Giao diện chọn, sửa kết quả xử lý và xác nhận đóng một hoặc nhiều ticket SDP.",
             "mimeType": MCP_APPS_MIME_TYPE,
             "_meta": {"ui": meta_ui},
         },

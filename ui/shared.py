@@ -638,6 +638,54 @@ tbody tr.selected { background: var(--accent-soft); }
   align-items: center;
   gap: 6px;
 }
+
+.pager {
+  display: inline-flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+.pg-btn, .pg-ellipsis {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  margin-left: -1px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.pg-btn:first-child, .pg-ellipsis:first-child {
+  margin-left: 0;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+}
+.pg-btn:last-child, .pg-ellipsis:last-child {
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+.pg-btn { cursor: pointer; transition: background 0.12s ease; }
+.pg-btn:hover:not(:disabled):not(.active) { background: var(--bg-hover); }
+.pg-btn.active {
+  position: relative;
+  z-index: 1;
+  background: #2fa4f5;
+  border-color: #2fa4f5;
+  color: #ffffff;
+  font-weight: 700;
+}
+:root[data-theme="dark"] .pg-btn.active {
+  background: #2b8fe0;
+  border-color: #2b8fe0;
+  color: #ffffff;
+}
+.pg-btn svg { width: 15px; height: 15px; display: block; }
+.pg-ellipsis { color: var(--text-muted); cursor: default; user-select: none; }
 """
 
 SHARED_JS = (
@@ -655,6 +703,7 @@ SHARED_JS = (
     checkCircle: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8.2 12.2 2.6 2.6 5-5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     backArrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6 9 12l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     closeX: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    editPencil: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
   };
 
   let nextId = 1;
@@ -1319,6 +1368,57 @@ SHARED_JS = (
     return { setTargets, isOpen: () => isOpen, close: closeScreen };
   }
 
+  function buildPageItems(current, total) {
+    if (total <= 5) {
+      const arr = [];
+      for (let i = 1; i <= total; i++) arr.push(i);
+      return arr;
+    }
+    if (current <= 2) return [1, 2, "...", total];
+    if (current === 3) return [1, 2, 3, 4, "...", total];
+    if (current >= total - 1) return [1, "...", total - 1, total];
+    if (current === total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
+    return [1, "...", current - 1, current, current + 1, "...", total];
+  }
+
+  function renderPager(pagerEl, currentPage, totalPages, onPage) {
+    if (!pagerEl) return;
+    const items = buildPageItems(currentPage, totalPages);
+    const parts = [];
+    if (currentPage > 1) {
+      parts.push(
+        `<button type="button" class="pg-btn" data-page="${currentPage - 1}" aria-label="Trang trước">` +
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
+        `</button>`
+      );
+    }
+    items.forEach((it) => {
+      if (it === "...") {
+        parts.push(`<span class="pg-ellipsis" aria-hidden="true">...</span>`);
+      } else {
+        const active = it === currentPage;
+        parts.push(
+          `<button type="button" class="pg-btn ${active ? "active" : ""}" data-page="${it}" ${active ? 'aria-current="page"' : ""}>${it}</button>`
+        );
+      }
+    });
+    if (currentPage < totalPages) {
+      parts.push(
+        `<button type="button" class="pg-btn" data-page="${currentPage + 1}" aria-label="Trang sau">` +
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` +
+        `</button>`
+      );
+    }
+    pagerEl.innerHTML = parts.join("");
+    pagerEl.querySelectorAll(".pg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = Number(btn.getAttribute("data-page"));
+        if (!Number.isFinite(p) || p === currentPage || p < 1 || p > totalPages) return;
+        if (typeof onPage === "function") onPage(p);
+      });
+    });
+  }
+
   window.ILVGMcpApp = {
     init,
     esc,
@@ -1331,6 +1431,8 @@ SHARED_JS = (
     renderMailFormHtml,
     bindMailForm,
     sendQuickMail,
+    buildPageItems,
+    renderPager,
     positionOverlay,
     restoreBodyMinHeight,
     setupQuickMailScreen,

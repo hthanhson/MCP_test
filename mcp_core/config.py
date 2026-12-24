@@ -66,6 +66,7 @@ UI_URIS = {
     "review_builder": "ui://ilvg/review-builder.html",
     "status_dashboard": "ui://ilvg/status-dashboard.html",
     "mail_preview": "ui://ilvg/mail-preview.html",
+    "close_ticket": "ui://ilvg/close-ticket.html",
 }
 
 DEFAULT_CSP = {
