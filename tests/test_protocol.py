@@ -363,6 +363,14 @@ def test_tool_calls_end_to_end():
 
 
 def test_close_ticket_rules_and_fallbacks():
+    # Schema must drop mailSent and declare all v1 fields
+    _, tools_resp, _ = _rpc("tools/list")
+    ct_tool = next(t for t in tools_resp["result"]["tools"] if t["name"] == "ilvg_close_ticket")
+    item_props = ct_tool["inputSchema"]["properties"]["tickets"]["items"]["properties"]
+    assert "mailSent" not in item_props
+    for fld in ("mailStatus", "mailDetail", "mailDraft", "currentResolution", "selected"):
+        assert fld in item_props
+
     # All 9 rules + normalization + dedupe + order preservation + Closed kept + Resolved selectable
     _, resp, _ = _rpc(
         "tools/call",
@@ -370,18 +378,18 @@ def test_close_ticket_rules_and_fallbacks():
             "name": "ilvg_close_ticket",
             "arguments": {
                 "tickets": [
-                    {"code": " #900001 ", "subject": "Rule 1 closeStatus", "status": "Open", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG"},
+                    {"code": " #900001 ", "subject": "Rule 1 closeStatus", "status": "Open", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG", "mailStatus": "DA_GUI", "mailDetail": "Đã gửi mail báo xử lý xong"},
                     {"code": "900001", "subject": "Duplicate skipped", "status": "Open", "processStatus": "DA_XU_LY"},
                     {"code": "", "subject": "Blank code skipped"},
                     {"code": "900002", "subject": "Rule 1 Closed", "status": "closed", "processStatus": "DA_XU_LY"},
                     {"code": "900003", "subject": "Rule 2 Canceled", "status": "Cancelled", "processStatus": "DA_XU_LY"},
-                    {"code": "900004", "subject": "Rule 3 KHONG_RO", "status": "Open", "closeStatus": "KHONG_RO", "closeDetail": "Hết thời gian chờ"},
-                    {"code": "900005", "subject": "Rule 4 LOI", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn"},
-                    {"code": "900006", "subject": "Rule 5 Resolved DA_XU_LY", "status": "Resolved", "processStatus": "DA_XU_LY"},
+                    {"code": "900004", "subject": "Rule 3 KHONG_RO", "status": "Open", "closeStatus": "KHONG_RO", "closeDetail": "Hết thời gian chờ", "mailStatus": "KHONG_RO"},
+                    {"code": "900005", "subject": "Rule 4 LOI", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn", "mailStatus": "LOI", "mailDetail": "Lỗi SMTP"},
+                    {"code": "900006", "subject": "Rule 5 Resolved DA_XU_LY", "status": "Resolved", "processStatus": "DA_XU_LY", "currentResolution": "Đã gán quyền HR", "mailDraft": "Dong 1\nDong 2"},
                     {"code": "900007", "subject": "Rule 6 CHO_XAC_NHAN", "status": "Open", "processStatus": "CHO_XAC_NHAN"},
                     {"code": "900008", "subject": "Rule 7 CAN_BAN_XEM", "status": "Open", "processStatus": "CAN_BAN_XEM"},
                     {"code": "900009", "subject": "Rule 8 LOI", "status": "Open", "processStatus": "LOI"},
-                    {"code": "900010", "subject": "Rule 9 unknown", "status": "Open", "processStatus": "LA_HOAC", "closeStatus": "KHONG_HOP_LE"},
+                    {"code": "900010", "subject": "Rule 9 unknown", "status": "Open", "processStatus": "LA_HOAC", "closeStatus": "KHONG_HOP_LE", "mailStatus": "LA_HOAC"},
                 ]
             },
         },
@@ -392,6 +400,14 @@ def test_close_ticket_rules_and_fallbacks():
     assert sc["maxSelect"] == 10
     rows = {r["code"]: r for r in sc["tickets"]}
     assert list(rows.keys()) == [f"90000{i}" for i in range(1, 10)] + ["900010"]
+    assert "mailSent" not in rows["900001"]
+    assert rows["900001"]["mailStatus"] == "DA_GUI"
+    assert rows["900001"]["mailDetail"] == "Đã gửi mail báo xử lý xong"
+    assert rows["900004"]["mailStatus"] == "KHONG_RO"
+    assert rows["900005"]["mailStatus"] == "LOI"
+    assert rows["900006"]["currentResolution"] == "Đã gán quyền HR"
+    assert rows["900006"]["mailDraft"] == "Dong 1\nDong 2"
+    assert rows["900010"]["mailStatus"] == "CHUA_GUI"
     assert rows["900001"]["subject"] == "Rule 1 closeStatus"
     assert (rows["900001"]["selectable"], rows["900001"]["preselected"], rows["900001"]["warning"]) == (False, False, "")
     assert (rows["900002"]["selectable"], rows["900002"]["preselected"], rows["900002"]["warning"]) == (False, False, "")
@@ -406,7 +422,39 @@ def test_close_ticket_rules_and_fallbacks():
     assert rows["900010"]["processStatus"] == "CHUA_XU_LY"
     assert rows["900010"]["closeStatus"] == "CHO_DONG"
 
-    # Single ticket in rules 5..9 -> preselected=True, warning kept
+    # Explicit selected=true only selects that ticket (ignores preselected)
+    _, sel_only, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {
+                "tickets": [
+                    {"code": "900001", "status": "Open", "processStatus": "DA_XU_LY", "selected": True},
+                    {"code": "900002", "status": "Open", "processStatus": "DA_XU_LY"},
+                    {"code": "900003", "status": "Closed", "processStatus": "DA_XU_LY", "selected": True},
+                ]
+            },
+        },
+    )
+    sel_rows = {r["code"]: r for r in sel_only["result"]["structuredContent"]["tickets"]}
+    assert (sel_rows["900001"]["selected"], sel_rows["900001"]["preselected"]) == (True, True)
+    assert (sel_rows["900002"]["selected"], sel_rows["900002"]["preselected"]) == (False, False)
+    assert (sel_rows["900003"]["selected"], sel_rows["900003"]["preselected"]) == (False, False)
+
+    # Single ticket with selected=false -> NOT preselected (overrides single-ticket rule)
+    _, all_false, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_close_ticket",
+            "arguments": {
+                "tickets": [{"code": "900050", "status": "Open", "processStatus": "DA_XU_LY", "selected": False}]
+            },
+        },
+    )
+    af = all_false["result"]["structuredContent"]["tickets"][0]
+    assert (af["selected"], af["preselected"]) == (False, False)
+
+    # Single ticket in rules 5..9 (no selected field) -> preselected=True, warning kept
     _, single_resp, _ = _rpc(
         "tools/call",
         {
@@ -418,6 +466,7 @@ def test_close_ticket_rules_and_fallbacks():
     assert one["selectable"] is True
     assert one["preselected"] is True
     assert one["warning"] == "Chưa xử lý"
+    assert "selected" not in one
 
     # 20 DA_XU_LY tickets with maxSelect=10 -> only first 10 preselected
     many = [{"code": str(910000 + i), "subject": f"T{i}", "status": "Open", "processStatus": "DA_XU_LY"} for i in range(20)]
@@ -425,25 +474,25 @@ def test_close_ticket_rules_and_fallbacks():
     many_rows = many_resp["result"]["structuredContent"]["tickets"]
     assert [r["preselected"] for r in many_rows] == [True] * 10 + [False] * 10
 
-    # Selection-mode fallback text format
+    # Selection-mode fallback text format (includes status + mail status suffix)
     _, sel_fb, _ = _rpc(
         "tools/call",
         {
             "name": "ilvg_close_ticket",
             "arguments": {
                 "tickets": [
-                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "processStatus": "DA_XU_LY"},
-                    {"code": "900002", "subject": "Mở khóa công", "processStatus": "DA_XU_LY"},
-                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "processStatus": "CAN_BAN_XEM"},
+                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "status": "Open", "processStatus": "DA_XU_LY", "mailStatus": "DA_GUI"},
+                    {"code": "900002", "subject": "Mở khóa công", "status": "Resolved", "processStatus": "DA_XU_LY", "mailStatus": "CHUA_GUI"},
+                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "status": "On Hold", "processStatus": "CAN_BAN_XEM", "mailStatus": "LOI"},
                 ]
             },
         },
     )
     assert sel_fb["result"]["content"][0]["text"] == (
         "Chọn ticket cần đóng (3 ticket):\n"
-        "- #900001 · Hủy đơn nghỉ phép · Đã xử lý\n"
-        "- #900002 · Mở khóa công · Đã xử lý\n"
-        "- #900003 · Lỗi ảnh đại diện · Cần bạn xem"
+        "- #900001 · Hủy đơn nghỉ phép · Open · Đã xử lý · Đã gửi mail\n"
+        "- #900002 · Mở khóa công · Resolved · Đã xử lý · Chưa gửi mail\n"
+        "- #900003 · Lỗi ảnh đại diện · On Hold · Cần bạn xem · Gửi mail lỗi"
     )
 
     # Result-mode fallback text format (at least one closeStatus != CHO_DONG)
@@ -453,21 +502,21 @@ def test_close_ticket_rules_and_fallbacks():
             "name": "ilvg_close_ticket",
             "arguments": {
                 "tickets": [
-                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "status": "Closed", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG"},
-                    {"code": "900002", "subject": "Phân quyền QTNS", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn"},
-                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "status": "Open", "processStatus": "CAN_BAN_XEM", "closeStatus": "CHO_DONG"},
+                    {"code": "900001", "subject": "Hủy đơn nghỉ phép", "status": "Closed", "processStatus": "DA_XU_LY", "closeStatus": "DA_DONG", "mailStatus": "DA_GUI"},
+                    {"code": "900002", "subject": "Phân quyền QTNS", "status": "Resolved", "processStatus": "DA_XU_LY", "closeStatus": "LOI", "closeDetail": "Ticket không gán cho bạn", "mailStatus": "LOI"},
+                    {"code": "900003", "subject": "Lỗi ảnh đại diện", "status": "Open", "processStatus": "CAN_BAN_XEM", "closeStatus": "CHO_DONG", "mailStatus": "KHONG_RO"},
                 ]
             },
         },
     )
     assert res_fb["result"]["content"][0]["text"] == (
         "Đã đóng 1/3 ticket:\n"
-        "- #900001 · Đã đóng\n"
-        "- #900002 · Chưa đóng được: Ticket không gán cho bạn\n"
-        "- #900003 · Chưa đóng"
+        "- #900001 · Đã đóng · Đã gửi mail\n"
+        "- #900002 · Chưa đóng được: Ticket không gán cho bạn · Gửi mail lỗi\n"
+        "- #900003 · Chưa đóng · Chưa rõ mail"
     )
 
-    # HTML safety checks on ui://ilvg/close-ticket.html
+    # HTML safety & v1 contract checks on ui://ilvg/close-ticket.html
     _, rr, _ = _rpc("resources/read", {"uri": UI_URIS["close_ticket"]})
     html = rr["result"]["contents"][0]["text"]
     assert "localStorage" not in html
@@ -477,8 +526,29 @@ def test_close_ticket_rules_and_fallbacks():
     assert "prompt(" not in html
     assert "<form" not in html.lower()
     assert 'id="ct-confirm-strip"' in html
+    assert "Trạng thái ticket" in html
+    assert ">Xử lý<" in html
+    assert ">Mail<" in html
+    assert "trong cuộc chat này" in html
+    assert "Đã có trên ticket" in html
+    assert "từ màn đóng ticket" in html
+    assert "Giữ lựa chọn trên màn, chưa đóng ticket:" in html
     assert "Đồng ý đóng các ticket:" in html
     assert "Chưa đóng ticket nào." in html
+    assert "ICONS.mailUnsent" in html
+    assert "ICONS.mailSent" in html
+    assert "ICONS.mailError" in html
+    assert "ICONS.mailUnknown" in html
+    assert "t.mailSent" not in html
+    assert "@media (max-width: 719px)" in html
+
+    # Confirm ilvg_ticket_queue's own script calls sendQuickMail without close-ticket source tag
+    import re as _re
+    _, tq_rr, _ = _rpc("resources/read", {"uri": UI_URIS["ticket_queue"]})
+    tq_html = tq_rr["result"]["contents"][0]["text"]
+    tq_app_js = _re.findall(r"<script>(.*?)</script>", tq_html, flags=_re.S)[1]
+    assert "ilvg_close_ticket" not in tq_app_js
+    assert "sendQuickMail(code, draft)" in tq_app_js
 
 
 def test_live_http_server_and_api_key_auth():

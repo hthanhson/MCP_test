@@ -1,35 +1,53 @@
-"""ui://ilvg/close-ticket.html — Batch & Single Ticket Close Selection, Resolution Edit & Result View."""
+"""ui://ilvg/close-ticket.html — Batch & Single Ticket Close (7 columns, Mail popover, Resolution edit & Result view)."""
 
 from .shared import build_mcp_app_html
 
 _CSS = """
-.ct-table { width: 100%; table-layout: fixed; }
+.ct-table { width: 100%; table-layout: fixed; min-width: 640px; }
 .ct-table th, .ct-table td { vertical-align: middle; }
-.ct-col-chk { width: 36px; text-align: center; padding-left: 6px; padding-right: 4px; }
-.ct-col-code { width: 82px; }
-.ct-col-desc { width: auto; }
-.ct-col-st { width: 126px; text-align: center; }
-.ct-col-res { width: 34%; min-width: 200px; }
+.ct-col-chk { width: 34px; text-align: center; padding-left: 5px; padding-right: 4px; }
+.ct-col-code { width: 76px; }
+.ct-col-desc { width: auto; min-width: 140px; }
+.ct-col-ticket-st { width: 112px; text-align: center; }
+.ct-col-proc { width: 144px; }
+.ct-col-res { width: 25%; min-width: 170px; }
+.ct-col-mail { width: 52px; text-align: center; padding-left: 4px; padding-right: 6px; }
 .ct-table thead th.ct-col-chk,
-.ct-table thead th.ct-col-st { text-align: center; }
+.ct-table thead th.ct-col-ticket-st,
+.ct-table thead th.ct-col-mail { text-align: center; }
 .ct-table .chk { vertical-align: middle; margin: 0; }
 .chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent); }
 .chk:disabled { cursor: not-allowed; }
-.subj { font-weight: 600; color: var(--text); }
-.desc { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.subj { font-weight: 600; color: var(--text); word-break: break-word; }
+.ct-sub-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.ct-sub-req { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
 .st-stack { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
 .st-detail { font-size: 11px; color: var(--text-muted); text-align: center; word-break: break-word; }
 .st-detail.err { color: var(--err-fg); }
 .st-detail.warn { color: var(--warn-fg); }
+.proc-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.proc-detail { font-size: 11.5px; color: var(--text-muted); word-break: break-word; }
 .res-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
 .res-text { font-size: 12.5px; color: var(--text); white-space: pre-wrap; word-break: break-word; flex: 1; }
 .res-text.muted-italic { color: var(--text-muted); font-style: italic; }
 .res-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
-.res-warn { font-size: 11.5px; color: var(--warn-fg); margin-top: 4px; }
+.res-warn { font-size: 11.5px; color: var(--warn-fg); word-break: break-word; }
 .res-edit-box { display: flex; flex-direction: column; gap: 6px; }
 .res-edit-box textarea { width: 100%; min-height: 62px; resize: vertical; }
 .res-edit-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
-.row-locked { opacity: 0.82; }
+.row-locked { opacity: 0.84; }
+.ct-mail-btn {
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+}
+.ct-mail-btn svg { width: 21px; height: 21px; }
+.ct-mail-btn.mail-unsent { color: var(--text-muted); }
+.ct-mail-btn.mail-sent { color: var(--ok-fg); }
+.ct-mail-btn.mail-err { color: var(--err-fg); }
+.ct-mail-btn.mail-unknown { color: var(--warn-fg); }
+.ct-mail-btn.mail-pending { color: var(--info-fg); opacity: 0.72; }
 .ct-foot-wrap {
   display: flex;
   flex-direction: column;
@@ -74,6 +92,9 @@ _CSS = """
   flex-shrink: 0;
 }
 .ct-edit-btn svg { width: 14px; height: 14px; }
+@media (max-width: 719px) {
+  .ct-sub-desc, .ct-sub-req { display: none; }
+}
 """
 
 _BODY = """
@@ -104,12 +125,14 @@ _BODY = """
         <th class="ct-col-chk"><input type="checkbox" id="ct-select-all" class="chk" title="Chọn tất cả ticket không có cảnh báo (theo bộ lọc hiện tại)" /></th>
         <th class="ct-col-code">Mã</th>
         <th class="ct-col-desc">Tiêu đề &amp; Mô tả</th>
-        <th class="ct-col-st">Trạng thái</th>
+        <th class="ct-col-ticket-st">Trạng thái ticket</th>
+        <th class="ct-col-proc">Xử lý</th>
         <th class="ct-col-res">Kết quả xử lý</th>
+        <th class="ct-col-mail">Mail</th>
       </tr>
     </thead>
     <tbody id="ct-tbody">
-      <tr><td colspan="5" class="empty">Chưa có ticket nào để đóng.</td></tr>
+      <tr><td colspan="7" class="empty">Chưa có ticket nào để đóng.</td></tr>
     </tbody>
   </table>
 </div>
@@ -140,7 +163,13 @@ _JS = r"""
     esc,
     normTicketCode,
     ICONS,
+    DEFAULT_MAIL_BODY,
     sanitizeDelims,
+    renderMailFormHtml,
+    bindMailForm,
+    sendQuickMail,
+    positionOverlay,
+    restoreBodyMinHeight,
     renderPager,
     sdpTicketUrl,
     openLink,
@@ -174,18 +203,28 @@ _JS = r"""
     editedResolutions: {},
     editingCode: "",
     editingDraft: "",
+    mailDrafts: {},
     sendMail: false,
     filter: "all",
     query: "",
     currentPage: 1,
     confirmWarnOpen: false,
     tempClosing: new Set(),
+    tempMailing: new Set(),
     sending: false,
     submitted: false,
   };
 
+  let activeOverlay = null;
+  let activeAnchor = null;
+
   function isClosedRule(t) {
     return t.closeStatus === "DA_DONG" || String(t.status || "").trim().toLowerCase() === "closed";
+  }
+
+  function isCanceledStatus(t) {
+    const s = String((t && t.status) || "").trim().toLowerCase();
+    return s === "canceled" || s === "cancelled";
   }
 
   function statusBadge(st) {
@@ -198,6 +237,61 @@ _JS = r"""
 
   function isResultMode() {
     return state.tickets.some((t) => t.closeStatus && t.closeStatus !== "CHO_DONG");
+  }
+
+  function isMailEligibleForFooter(t) {
+    return t.mailStatus === "CHUA_GUI" || t.mailStatus === "LOI";
+  }
+
+  function getMailIconInfo(t) {
+    if (state.tempMailing.has(t.code)) {
+      return {
+        icon: ICONS.mailUnsent,
+        cls: "mail-pending",
+        tip: "Đang gửi mail",
+      };
+    }
+    if (t.mailStatus === "DA_GUI") {
+      return {
+        icon: ICONS.mailSent,
+        cls: "mail-sent",
+        tip: t.mailDetail ? `${t.mailDetail}. Bấm để gửi thêm mail` : "Đã gửi mail. Bấm để gửi thêm mail",
+      };
+    }
+    if (t.mailStatus === "LOI") {
+      return {
+        icon: ICONS.mailError,
+        cls: "mail-err",
+        tip: t.mailDetail ? `Chưa gửi được: ${t.mailDetail}. Bấm để soạn lại` : "Chưa gửi được. Bấm để soạn lại",
+      };
+    }
+    if (t.mailStatus === "KHONG_RO") {
+      return {
+        icon: ICONS.mailUnknown,
+        cls: "mail-unknown",
+        tip: "Chưa rõ mail đã gửi chưa. Kiểm tra trên ServiceDesk Plus trước khi gửi lại",
+      };
+    }
+    return {
+      icon: ICONS.mailUnsent,
+      cls: "mail-unsent",
+      tip: "Chưa gửi mail trong cuộc chat này. Bấm để soạn mail",
+    };
+  }
+
+  function getMailNoticeHtml(t) {
+    if (t.mailStatus === "DA_GUI") {
+      const detail = t.mailDetail ? ` (${esc(t.mailDetail)})` : "";
+      return `<div class="banner banner-ok">Ticket này đã gửi mail${detail}. Mail này sẽ gửi thêm.</div>`;
+    }
+    if (t.mailStatus === "LOI") {
+      const detail = t.mailDetail ? `: ${esc(t.mailDetail)}` : "";
+      return `<div class="banner banner-err">Lần gửi trước bị lỗi${detail}</div>`;
+    }
+    if (t.mailStatus === "KHONG_RO") {
+      return `<div class="banner banner-warn">Chưa rõ mail trước đã gửi chưa. Kiểm tra Conversations của ticket trước khi gửi.</div>`;
+    }
+    return "";
   }
 
   function filtered() {
@@ -214,7 +308,8 @@ _JS = r"""
       if (q) {
         const hay = [
           t.code, t.subject, t.description, t.requesterName,
-          t.processDetail, t.resolution, t.closeDetail, state.editedResolutions[t.code],
+          t.processDetail, t.resolution, t.currentResolution,
+          t.mailDetail, t.closeDetail, state.editedResolutions[t.code],
         ].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -224,6 +319,124 @@ _JS = r"""
 
   function selectedInScreenOrder() {
     return state.tickets.filter((t) => state.selected.has(t.code) && t.selectable);
+  }
+
+  function editedResolutionsInScreenOrder() {
+    const list = [];
+    state.tickets.forEach((t) => {
+      if (Object.prototype.hasOwnProperty.call(state.editedResolutions, t.code)) {
+        list.push({
+          ticketCode: t.code,
+          resolution: sanitizeDelims(state.editedResolutions[t.code]),
+        });
+      }
+    });
+    return list;
+  }
+
+  function closeActiveOverlay(returnFocus) {
+    if (activeOverlay && activeOverlay.parentNode) {
+      activeOverlay.parentNode.removeChild(activeOverlay);
+    }
+    activeOverlay = null;
+    restoreBodyMinHeight();
+    const anchor = activeAnchor;
+    activeAnchor = null;
+    if (returnFocus && anchor && typeof anchor.focus === "function") {
+      anchor.focus();
+    }
+  }
+
+  function getOrCreateMailDraft(ticket) {
+    const code = ticket.code;
+    if (!state.mailDrafts[code]) {
+      const hasAgentDraft = Boolean(ticket.mailDraft && String(ticket.mailDraft).trim());
+      state.mailDrafts[code] = {
+        ccRaw: "",
+        subject: "",
+        body: hasAgentDraft ? String(ticket.mailDraft) : DEFAULT_MAIL_BODY,
+        allowDefaultBody: hasAgentDraft,
+        sent: false,
+        sending: false,
+      };
+    }
+    return state.mailDrafts[code];
+  }
+
+  function openMailPopover(ticket, anchorEl) {
+    if (state.editingCode || state.submitted || state.sending || state.tempMailing.has(ticket.code) || isCanceledStatus(ticket)) {
+      return;
+    }
+    const wasSame = activeOverlay && activeOverlay.getAttribute("data-code") === ticket.code && activeAnchor === anchorEl;
+    closeActiveOverlay(false);
+    if (wasSame) return;
+
+    const code = ticket.code;
+    const draft = getOrCreateMailDraft(ticket);
+    const target = {
+      ticketCode: code,
+      requesterName: ticket.requesterName || "",
+      requesterEmail: ticket.requesterEmail || "",
+    };
+
+    const el = document.createElement("div");
+    el.className = "ilvg-popover";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", `Gửi mail cho requester ticket #${code}`);
+    el.setAttribute("data-code", code);
+    el.innerHTML = `
+      <div class="pop-head">
+        <div>
+          <h2 class="pop-title">Gửi mail cho requester</h2>
+          <div class="pop-sub">Ticket #${esc(code)}</div>
+        </div>
+        <button type="button" class="icon-btn" id="pop-close-x" aria-label="Đóng" data-tip="Đóng">${ICONS.closeX}</button>
+      </div>
+      ${renderMailFormHtml("ctm", target, draft, { noticeHtml: getMailNoticeHtml(ticket) })}
+      <div class="pop-foot">
+        <button type="button" class="btn btn-sm" id="pop-cancel-btn">Hủy</button>
+        <button type="button" class="btn btn-primary btn-sm" id="pop-send-btn" disabled>Gửi mail</button>
+      </div>
+    `;
+    document.body.appendChild(el);
+    activeOverlay = el;
+    activeAnchor = anchorEl;
+    positionOverlay(el, anchorEl);
+
+    const closeBtn = el.querySelector("#pop-close-x");
+    const cancelBtn = el.querySelector("#pop-cancel-btn");
+    const sendBtn = el.querySelector("#pop-send-btn");
+
+    closeBtn.addEventListener("click", () => closeActiveOverlay(true));
+    cancelBtn.addEventListener("click", () => closeActiveOverlay(true));
+    bindMailForm("ctm", draft, sendBtn, () => positionOverlay(el, anchorEl));
+
+    sendBtn.addEventListener("click", async () => {
+      if (draft.sending || draft.sent || sendBtn.disabled) return;
+      draft.sending = true;
+      sendBtn.disabled = true;
+      cancelBtn.disabled = true;
+
+      const selectedCodes = selectedInScreenOrder().map((t) => t.code);
+      const resolutions = editedResolutionsInScreenOrder();
+      const ok = await sendQuickMail(code, draft, {
+        source: "ilvg_close_ticket",
+        selectedCodes,
+        resolutions,
+      });
+      draft.sending = false;
+      if (ok) {
+        draft.sent = true;
+        state.tempMailing.add(code);
+        closeActiveOverlay(true);
+        showToast("Đã chuyển mail cho agent gửi");
+        render();
+      } else {
+        // Keep popover open with user's draft intact and re-enable buttons
+        cancelBtn.disabled = false;
+        sendBtn.disabled = false;
+      }
+    });
   }
 
   function syncSubtitle() {
@@ -277,6 +490,7 @@ _JS = r"""
 
   function renderFooter(totalPages) {
     renderPager(document.getElementById("ct-pager"), state.currentPage, totalPages, (p) => {
+      closeActiveOverlay(false);
       state.currentPage = p;
       render();
     });
@@ -303,7 +517,7 @@ _JS = r"""
 
     const chosen = selectedInScreenOrder();
     const n = chosen.length;
-    const mailEligible = chosen.filter((t) => !t.mailSent).length;
+    const mailEligible = chosen.filter(isMailEligibleForFooter).length;
     if (mailEligible === 0) state.sendMail = false;
 
     mailText.textContent = `Gửi mail báo requester cho ticket chưa gửi mail (${mailEligible})`;
@@ -349,9 +563,9 @@ _JS = r"""
       const msg = state.systemError
         ? "Chưa có ticket nào để đóng. Rê chuột vào biểu tượng cảnh báo góc trên phải để xem chi tiết lỗi."
         : "Chưa có ticket nào để đóng.";
-      tbody.innerHTML = `<tr><td colspan="5" class="empty">${msg}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty">${msg}</td></tr>`;
     } else if (!visible.length) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty">Không có ticket phù hợp bộ lọc.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty">Không có ticket phù hợp bộ lọc.</td></tr>`;
     } else {
       const maxReached = state.selected.size >= state.maxSelect;
       tbody.innerHTML = visible.map((t) => {
@@ -364,25 +578,34 @@ _JS = r"""
         const url = sdpTicketUrl(t.id, state.sdpBaseUrl);
         const desc = String(t.description || "").slice(0, 96);
 
-        // Status column
-        let subBadgeHtml = "";
+        // Column 4: Trạng thái ticket
+        let ticketStHtml = "";
+        const showClosedInstead = t.closeStatus === "DA_DONG" && String(t.status || "").trim().toLowerCase() !== "closed";
+        if (showClosedInstead) {
+          ticketStHtml = `<span class="badge badge-ok">Đã đóng</span>`;
+        } else if (t.status) {
+          ticketStHtml = `<span class="badge ${statusBadge(t.status)}">${esc(t.status)}</span>`;
+        }
         if (isTempClosing) {
-          subBadgeHtml = `<span class="badge badge-info">Đang đóng</span>`;
-        } else if (t.closeStatus && t.closeStatus !== "CHO_DONG") {
-          const cm = CLOSE_META[t.closeStatus] || { label: t.closeStatus, cls: "badge-neutral" };
-          subBadgeHtml = `<span class="badge ${cm.cls}">${esc(cm.label)}</span>`;
-          if (t.closeStatus === "LOI" && t.closeDetail) {
-            subBadgeHtml += `<div class="st-detail err">${esc(t.closeDetail)}</div>`;
-          } else if (t.closeStatus === "KHONG_RO") {
-            const extra = t.closeDetail || t.warning;
-            if (extra) subBadgeHtml += `<div class="st-detail warn">${esc(extra)}</div>`;
-          }
-        } else {
-          const pm = PROCESS_META[t.processStatus] || PROCESS_META.CHUA_XU_LY;
-          subBadgeHtml = `<span class="badge ${pm.cls}">${esc(pm.label)}</span>`;
+          ticketStHtml += `<span class="badge badge-info">Đang đóng</span>`;
+        } else if (t.closeStatus === "LOI") {
+          const cm = CLOSE_META.LOI;
+          ticketStHtml += `<span class="badge ${cm.cls}">${esc(cm.label)}</span>`;
+          if (t.closeDetail) ticketStHtml += `<div class="st-detail err">${esc(t.closeDetail)}</div>`;
+        } else if (t.closeStatus === "KHONG_RO") {
+          const cm = CLOSE_META.KHONG_RO;
+          ticketStHtml += `<span class="badge ${cm.cls}">${esc(cm.label)}</span>`;
+          const extra = t.closeDetail || t.warning;
+          if (extra) ticketStHtml += `<div class="st-detail warn">${esc(extra)}</div>`;
         }
 
-        // Resolution column
+        // Column 5: Xử lý
+        const pm = PROCESS_META[t.processStatus] || PROCESS_META.CHUA_XU_LY;
+        const procDetailHtml = t.processDetail ? `<div class="proc-detail">${esc(t.processDetail)}</div>` : "";
+        const warnHtml = t.warning ? `<div class="res-warn">⚠ ${esc(t.warning)}</div>` : "";
+        const procHtml = `<div class="proc-stack"><span class="badge ${pm.cls}">${esc(pm.label)}</span>${procDetailHtml}${warnHtml}</div>`;
+
+        // Column 6: Kết quả xử lý
         let resHtml = "";
         if (state.editingCode === code) {
           resHtml = `
@@ -398,32 +621,36 @@ _JS = r"""
         } else {
           const hasEdited = Object.prototype.hasOwnProperty.call(state.editedResolutions, code);
           let textHtml = "";
+          let metaBadges = "";
           if (hasEdited) {
             textHtml = `<div class="res-text">${esc(state.editedResolutions[code])}</div>`;
+            metaBadges = `<span class="badge badge-warn">Đã sửa</span>`;
           } else if (t.resolution) {
             textHtml = `<div class="res-text">${esc(t.resolution)}</div>`;
-          } else if (t.processDetail) {
-            textHtml = `<div class="res-text muted-italic" title="Không ghi đè kết quả đang có trên ticket">${esc(t.processDetail)}</div>`;
+          } else if (t.currentResolution) {
+            textHtml = `<div class="res-text">${esc(t.currentResolution)}</div>`;
+            metaBadges = `<span class="badge badge-neutral" title="Không ghi đè kết quả đang có trên ticket">Đã có trên ticket</span>`;
           } else {
             textHtml = `<div class="res-text muted-italic">(chưa có)</div>`;
           }
           const canEdit = t.selectable && !state.submitted && !state.sending && !isTempClosing;
           const editBtn = canEdit
-            ? `<button type="button" class="icon-btn ct-edit-btn" data-code="${esc(code)}" aria-label="${esc("Sửa kết quả xử lý #" + code)}" data-tip="Sửa kết quả xử lý">${ICONS.editPencil}</button>`
+            ? `<button type="button" class="icon-btn ct-edit-btn" data-code="${esc(code)}" aria-label="${esc("Sửa kết quả xử lý #" + code)}" title="Sửa kết quả xử lý">${ICONS.editPencil}</button>`
             : "";
-          const mailBadge = t.mailSent
-            ? `<span class="badge badge-ok">Đã gửi mail</span>`
-            : `<span class="badge badge-neutral">Chưa gửi mail</span>`;
-          const editedBadge = hasEdited ? `<span class="badge badge-warn">Đã sửa</span>` : "";
-          const warnHtml = t.warning && t.closeStatus !== "KHONG_RO"
-            ? `<div class="res-warn">⚠ ${esc(t.warning)}</div>`
-            : "";
-          resHtml = `
-            <div class="res-top">${textHtml}${editBtn}</div>
-            <div class="res-meta">${mailBadge}${editedBadge}</div>
-            ${warnHtml}
-          `;
+          resHtml = `<div class="res-top">${textHtml}${editBtn}</div>${metaBadges ? `<div class="res-meta">${metaBadges}</div>` : ""}`;
         }
+
+        // Column 7: Mail icon
+        const mInfo = getMailIconInfo(t);
+        const editingLock = Boolean(state.editingCode);
+        const canceled = isCanceledStatus(t);
+        const mailDisabled = canceled || editingLock || state.submitted || state.sending || state.tempMailing.has(code);
+        const mailTip = state.tempMailing.has(code)
+          ? "Đang gửi mail"
+          : (editingLock
+              ? "Lưu hoặc hủy phần đang sửa trước"
+              : (canceled ? "Ticket đã hủy, không gửi mail" : mInfo.tip));
+        const mailHtml = `<button type="button" class="icon-btn ct-mail-btn ${mInfo.cls}" data-code="${esc(code)}" aria-label="${esc(mailTip)}" title="${esc(mailTip)}" ${mailDisabled ? "disabled" : ""}>${mInfo.icon}</button>`;
 
         return `<tr class="${isSel ? "selected" : ""} ${!t.selectable ? "row-locked" : ""}">
           <td class="ct-col-chk"><input type="checkbox" class="chk ct-row-chk" data-code="${esc(code)}" ${isSel ? "checked" : ""} ${chkDisabled ? "disabled" : ""} ${chkTip ? `title="${esc(chkTip)}"` : ""} /></td>
@@ -434,16 +661,13 @@ _JS = r"""
           </td>
           <td class="ct-col-desc">
             <div class="subj">${esc(t.subject || "(Không tiêu đề)")}</div>
-            ${desc ? `<div class="desc">${esc(desc)}</div>` : ""}
-            ${t.requesterName ? `<div class="muted" style="font-size:11px;margin-top:2px">Người gửi: ${esc(t.requesterName)}</div>` : ""}
+            ${desc ? `<div class="ct-sub-desc">${esc(desc)}</div>` : ""}
+            ${t.requesterName ? `<div class="ct-sub-req">Người gửi: ${esc(t.requesterName)}</div>` : ""}
           </td>
-          <td class="ct-col-st">
-            <div class="st-stack">
-              ${t.status ? `<span class="badge ${statusBadge(t.status)}">${esc(t.status)}</span>` : ""}
-              ${subBadgeHtml}
-            </div>
-          </td>
+          <td class="ct-col-ticket-st"><div class="st-stack">${ticketStHtml}</div></td>
+          <td class="ct-col-proc">${procHtml}</td>
           <td class="ct-col-res">${resHtml}</td>
+          <td class="ct-col-mail">${mailHtml}</td>
         </tr>`;
       }).join("");
     }
@@ -476,15 +700,24 @@ _JS = r"""
     tbody.querySelectorAll(".ct-open").forEach((el) => {
       el.addEventListener("click", () => openLink(el.getAttribute("data-url")));
     });
+    tbody.querySelectorAll(".ct-mail-btn").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const c = el.getAttribute("data-code");
+        const tk = state.tickets.find((t) => t.code === c);
+        if (tk) openMailPopover(tk, el);
+      });
+    });
     tbody.querySelectorAll(".ct-edit-btn").forEach((el) => {
       el.addEventListener("click", () => {
+        closeActiveOverlay(false);
         const c = el.getAttribute("data-code");
         const tk = state.tickets.find((t) => t.code === c);
         if (!tk || !tk.selectable || state.submitted || state.sending) return;
         state.editingCode = c;
         state.editingDraft = Object.prototype.hasOwnProperty.call(state.editedResolutions, c)
           ? state.editedResolutions[c]
-          : String(tk.resolution || "");
+          : String(tk.resolution || tk.currentResolution || "");
         state.confirmWarnOpen = false;
         render();
         const ta = document.getElementById("ct-edit-ta");
@@ -508,7 +741,7 @@ _JS = r"""
         const c = state.editingCode;
         const tk = state.tickets.find((t) => t.code === c);
         const nextVal = String(state.editingDraft || "").trim();
-        const origVal = String((tk && tk.resolution) || "").trim();
+        const origVal = String((tk && (tk.resolution || tk.currentResolution)) || "").trim();
         if (!nextVal || nextVal === origVal) {
           delete state.editedResolutions[c];
         } else {
@@ -528,13 +761,14 @@ _JS = r"""
     const chosen = selectedInScreenOrder();
     if (!chosen.length) return;
 
+    closeActiveOverlay(false);
     state.sending = true;
     state.confirmWarnOpen = false;
     render();
 
     const ticketCodes = chosen.map((t) => t.code);
     const mailTicketCodes = state.sendMail
-      ? chosen.filter((t) => !t.mailSent).map((t) => t.code)
+      ? chosen.filter(isMailEligibleForFooter).map((t) => t.code)
       : [];
     const resolutions = [];
     const extraBlocks = [];
@@ -575,6 +809,7 @@ _JS = r"""
 
   function applyData(data) {
     if (!data || typeof data !== "object") return;
+    closeActiveOverlay(false);
     if (data.title) state.title = String(data.title);
     if (data.sdpBaseUrl) state.sdpBaseUrl = String(data.sdpBaseUrl);
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
@@ -585,22 +820,30 @@ _JS = r"""
       state.maxSelect = Math.min(50, Number(data.maxSelect));
     }
     if (Array.isArray(data.tickets)) {
+      const validMail = { CHUA_GUI: 1, DA_GUI: 1, LOI: 1, KHONG_RO: 1 };
+      const hasSelectedFlag = data.tickets.some((t) => t && typeof t.selected === "boolean");
       state.tickets = data.tickets.map((t) => {
         const code = normTicketCode(t.code);
+        const ms = String(t.mailStatus || "CHUA_GUI").trim().toUpperCase();
         return Object.assign({}, t, {
           code,
           selectable: t.selectable !== undefined ? Boolean(t.selectable) : true,
           preselected: Boolean(t.preselected),
+          selected: typeof t.selected === "boolean" ? t.selected : undefined,
           warning: String(t.warning || ""),
           processStatus: String(t.processStatus || "CHUA_XU_LY").toUpperCase(),
           closeStatus: String(t.closeStatus || "CHO_DONG").toUpperCase(),
-          mailSent: Boolean(t.mailSent),
+          mailStatus: validMail[ms] ? ms : "CHUA_GUI",
+          mailDetail: String(t.mailDetail || ""),
+          mailDraft: String(t.mailDraft || ""),
+          currentResolution: String(t.currentResolution || ""),
         });
       });
       state.selected = new Set();
       let preCount = 0;
       state.tickets.forEach((t) => {
-        if (t.selectable && t.preselected && preCount < state.maxSelect) {
+        const want = hasSelectedFlag ? t.selected === true : t.preselected;
+        if (t.selectable && want && preCount < state.maxSelect) {
           state.selected.add(t.code);
           preCount++;
         }
@@ -608,9 +851,11 @@ _JS = r"""
       state.editedResolutions = {};
       state.editingCode = "";
       state.editingDraft = "";
+      state.mailDrafts = {};
       state.sendMail = false;
       state.confirmWarnOpen = false;
       state.tempClosing = new Set();
+      state.tempMailing = new Set();
       state.submitted = false;
       state.sending = false;
       state.currentPage = 1;
@@ -619,6 +864,7 @@ _JS = r"""
   }
 
   document.getElementById("ct-search").addEventListener("input", (ev) => {
+    closeActiveOverlay(false);
     state.query = ev.target.value;
     state.currentPage = 1;
     render();
@@ -626,6 +872,7 @@ _JS = r"""
 
   document.querySelectorAll("#ct-filters .pill").forEach((btn) => {
     btn.addEventListener("click", () => {
+      closeActiveOverlay(false);
       document.querySelectorAll("#ct-filters .pill").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.filter = btn.getAttribute("data-filter") || "all";
@@ -665,6 +912,7 @@ _JS = r"""
 
   document.getElementById("ct-cancel").addEventListener("click", async () => {
     if (state.submitted || state.sending) return;
+    closeActiveOverlay(false);
     state.sending = true;
     render();
     await updateModelContext("Technician chọn chưa đóng ticket.", {
@@ -691,6 +939,20 @@ _JS = r"""
       return;
     }
     await executeClose();
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && activeOverlay) {
+      ev.preventDefault();
+      closeActiveOverlay(true);
+    }
+  });
+
+  document.addEventListener("click", (ev) => {
+    if (!activeOverlay) return;
+    if (activeOverlay.contains(ev.target)) return;
+    if (activeAnchor && activeAnchor.contains(ev.target)) return;
+    closeActiveOverlay(true);
   });
 
   window.ILVGMcpApp.init({

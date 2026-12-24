@@ -321,6 +321,7 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
 
     valid_ps = {"CHUA_XU_LY", "CHO_XAC_NHAN", "DA_XU_LY", "CAN_BAN_XEM", "LOI"}
     valid_cs = {"CHO_DONG", "DA_DONG", "LOI", "KHONG_RO"}
+    valid_ms = {"CHUA_GUI", "DA_GUI", "LOI", "KHONG_RO"}
     ps_labels = {
         "CHUA_XU_LY": "Chưa xử lý",
         "CHO_XAC_NHAN": "Chờ xác nhận",
@@ -328,8 +329,15 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         "CAN_BAN_XEM": "Cần bạn xem",
         "LOI": "Lỗi",
     }
+    ms_labels = {
+        "CHUA_GUI": "Chưa gửi mail",
+        "DA_GUI": "Đã gửi mail",
+        "LOI": "Gửi mail lỗi",
+        "KHONG_RO": "Chưa rõ mail",
+    }
 
     seen: set[str] = set()
+    kept_raws: list[dict[str, Any]] = []
     normalized: list[dict[str, Any]] = []
     rule_indices: list[int] = []
 
@@ -340,6 +348,7 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         if not code or code in seen:
             continue
         seen.add(code)
+        kept_raws.append(raw)
 
         ps = str(raw.get("processStatus") or "CHUA_XU_LY").strip().upper()
         if ps not in valid_ps:
@@ -347,6 +356,9 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         cs = str(raw.get("closeStatus") or "CHO_DONG").strip().upper()
         if cs not in valid_cs:
             cs = "CHO_DONG"
+        ms = str(raw.get("mailStatus") or "CHUA_GUI").strip().upper()
+        if ms not in valid_ms:
+            ms = "CHUA_GUI"
         st_lower = str(raw.get("status") or "").strip().lower()
 
         # Exact 9-rule top-to-bottom evaluation
@@ -384,6 +396,9 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         else:
             rule_idx, selectable, preselected, warning = 9, True, False, "Chưa xử lý"
 
+        raw_draft = str(raw.get("mailDraft") or "").replace("\r\n", "\n")
+        mail_draft = raw_draft if raw_draft.strip() else ""
+
         item: dict[str, Any] = {
             "code": code,
             "id": str(raw.get("id") or "").strip(),
@@ -395,7 +410,10 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
             "processStatus": ps,
             "processDetail": str(raw.get("processDetail") or "").strip(),
             "resolution": str(raw.get("resolution") or "").strip(),
-            "mailSent": bool(raw.get("mailSent", False)),
+            "currentResolution": str(raw.get("currentResolution") or "").strip(),
+            "mailStatus": ms,
+            "mailDetail": str(raw.get("mailDetail") or "").strip(),
+            "mailDraft": mail_draft,
             "closeStatus": cs,
             "closeDetail": str(raw.get("closeDetail") or "").strip(),
             "selectable": selectable,
@@ -405,18 +423,34 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         normalized.append(item)
         rule_indices.append(rule_idx)
 
-    # Single-ticket rule: rules 5..9 become preselected=True (warning preserved)
-    if len(normalized) == 1 and rule_indices[0] >= 5:
-        normalized[0]["preselected"] = True
-
-    # Cap preselected count at max_select
-    pre_count = 0
-    for item in normalized:
-        if item["preselected"]:
-            if pre_count < max_select:
-                pre_count += 1
+    has_selected_flag = any(
+        "selected" in raw and raw.get("selected") is not None for raw in kept_raws
+    )
+    if has_selected_flag:
+        # Preserve explicit selection state; ignore preselected and single-ticket override
+        sel_count = 0
+        for raw, item in zip(kept_raws, normalized):
+            want = bool(raw.get("selected")) if raw.get("selected") is not None else False
+            if want and item["selectable"] and sel_count < max_select:
+                item["selected"] = True
+                item["preselected"] = True
+                sel_count += 1
             else:
+                item["selected"] = False
                 item["preselected"] = False
+    else:
+        # Single-ticket rule: rules 5..9 become preselected=True (warning preserved)
+        if len(normalized) == 1 and rule_indices[0] >= 5:
+            normalized[0]["preselected"] = True
+
+        # Cap preselected count at max_select
+        pre_count = 0
+        for item in normalized:
+            if item["preselected"]:
+                if pre_count < max_select:
+                    pre_count += 1
+                else:
+                    item["preselected"] = False
 
     is_result_mode = any(item["closeStatus"] != "CHO_DONG" for item in normalized)
     if is_result_mode:
@@ -425,21 +459,29 @@ def _handle_close_ticket(args: dict[str, Any]) -> dict[str, Any]:
         )
         lines = [f"Đã đóng {closed_ok}/{len(normalized)} ticket:"]
         for item in normalized:
+            mail_label = ms_labels.get(item["mailStatus"], "Chưa gửi mail")
             if item["closeStatus"] == "DA_DONG" or item["status"].lower() == "closed":
-                lines.append(f"- #{item['code']} · Đã đóng")
+                lines.append(f"- #{item['code']} · Đã đóng · {mail_label}")
             elif item["closeStatus"] == "LOI":
                 detail = item["closeDetail"]
-                lines.append(f"- #{item['code']} · Chưa đóng được" + (f": {detail}" if detail else ""))
+                base = f"- #{item['code']} · Chưa đóng được" + (f": {detail}" if detail else "")
+                lines.append(f"{base} · {mail_label}")
             elif item["closeStatus"] == "KHONG_RO":
                 detail = item["closeDetail"] or item["warning"]
-                lines.append(f"- #{item['code']} · Chưa rõ kết quả" + (f": {detail}" if detail else ""))
+                base = f"- #{item['code']} · Chưa rõ kết quả" + (f": {detail}" if detail else "")
+                lines.append(f"{base} · {mail_label}")
             else:
-                lines.append(f"- #{item['code']} · Chưa đóng")
+                lines.append(f"- #{item['code']} · Chưa đóng · {mail_label}")
     else:
         lines = [f"Chọn ticket cần đóng ({len(normalized)} ticket):"]
         for item in normalized:
             subj = item["subject"] or "(Không tiêu đề)"
-            lines.append(f"- #{item['code']} · {subj} · {ps_labels.get(item['processStatus'], 'Chưa xử lý')}")
+            ps_label = ps_labels.get(item["processStatus"], "Chưa xử lý")
+            mail_label = ms_labels.get(item["mailStatus"], "Chưa gửi mail")
+            if item["status"]:
+                lines.append(f"- #{item['code']} · {subj} · {item['status']} · {ps_label} · {mail_label}")
+            else:
+                lines.append(f"- #{item['code']} · {subj} · {ps_label} · {mail_label}")
     if system_error:
         lines.append(f"Lỗi: {system_error}")
 
@@ -835,7 +877,26 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                                     "type": "string",
                                     "description": "Kết quả xử lý sẽ ghi khi đóng. Để trống nếu ticket đã có kết quả xử lý",
                                 },
-                                "mailSent": {"type": "boolean", "description": "true nếu đã gửi mail báo requester"},
+                                "currentResolution": {
+                                    "type": "string",
+                                    "description": "Kết quả xử lý đang có trên ticket, chữ thường",
+                                },
+                                "mailStatus": {
+                                    "type": "string",
+                                    "enum": ["CHUA_GUI", "DA_GUI", "LOI", "KHONG_RO"],
+                                },
+                                "mailDetail": {
+                                    "type": "string",
+                                    "description": "Một câu về mail gần nhất hoặc lý do gửi lỗi",
+                                },
+                                "mailDraft": {
+                                    "type": "string",
+                                    "description": "Mail agent đã soạn mà chưa gửi. Trống nếu không có",
+                                },
+                                "selected": {
+                                    "type": "boolean",
+                                    "description": "Chỉ truyền khi hiện lại màn sau khi gửi mail, để giữ lựa chọn của technician",
+                                },
                                 "closeStatus": {
                                     "type": "string",
                                     "enum": ["CHO_DONG", "DA_DONG", "LOI", "KHONG_RO"],

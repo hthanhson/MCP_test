@@ -704,6 +704,10 @@ SHARED_JS = (
     backArrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6 9 12l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     closeX: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     editPencil: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+    mailUnsent: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="17" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m3 7 8 5.6L19 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    mailSent: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="17" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="m2.5 6.5 8 5.5 8-5.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.2" cy="16.4" r="5" fill="var(--bg-elevated)" stroke="currentColor" stroke-width="1.7"/><path d="m15.7 16.5 1.7 1.7 3.3-3.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    mailError: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="17" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="m2.5 6.5 8 5.5 8-5.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.2" cy="16.4" r="5" fill="var(--bg-elevated)" stroke="currentColor" stroke-width="1.7"/><path d="M18.2 13.8v3" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round"/><circle cx="18.2" cy="18.9" r="0.95" fill="currentColor"/></svg>',
+    mailUnknown: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="17" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="m2.5 6.5 8 5.5 8-5.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.2" cy="16.4" r="5" fill="var(--bg-elevated)" stroke="currentColor" stroke-width="1.7"/><path d="M16.7 14.9a1.6 1.6 0 0 1 3.1.4c0 1-1.5 1.2-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="18.2" cy="19.1" r="0.9" fill="currentColor"/></svg>',
   };
 
   let nextId = 1;
@@ -766,7 +770,8 @@ SHARED_JS = (
   function canSendQuickMailDraft(draft) {
     if (!draft || draft.sent || draft.sending) return false;
     const body = String(draft.body || "");
-    if (!body.trim() || isDefaultBody(body)) return false;
+    if (!body.trim()) return false;
+    if (!draft.allowDefaultBody && isDefaultBody(body)) return false;
     const cc = parseCc(draft.ccRaw || "");
     if (cc.invalid.length > 0) return false;
     return true;
@@ -785,9 +790,11 @@ SHARED_JS = (
     const ccInfo = parseCc((draft && draft.ccRaw) || "");
     const recipient = formatRecipientLabel(target);
     const showSentBanner = Boolean(draft && draft.sent);
+    const noticeHtml = (opts && opts.noticeHtml) || "";
     const ccErrText = ccInfo.invalid.length ? `Email không hợp lệ: ${ccInfo.invalid.join(", ")}` : "";
     return `
       ${showSentBanner ? `<div class="banner banner-ok">Đã chuyển cho agent.</div>` : ""}
+      ${noticeHtml}
       <div class="field">
         <label>Tới</label>
         <div class="qm-to">${esc(recipient)}</div>
@@ -864,31 +871,73 @@ SHARED_JS = (
     syncValidation();
   }
 
-  function buildQuickMailMessage(ticketCode, draft) {
+  function buildQuickMailMessage(ticketCode, draft, opts) {
     const code = normTicketCode(ticketCode);
     const cc = parseCc(draft.ccRaw || "");
     const cleanSubj = sanitizeDelims(draft.subject || "").trim();
     const cleanBody = sanitizeDelims(draft.body || "");
     const subjLabel = cleanSubj || "để trống";
-    const meta = cc.list.length
-      ? `cc: ${cc.list.join(", ")}; tiêu đề: ${subjLabel}`
-      : `tiêu đề: ${subjLabel}`;
+    const isCloseSource = Boolean(opts && opts.source === "ilvg_close_ticket");
+    const metaParts = [];
+    if (isCloseSource) metaParts.push("từ màn đóng ticket");
+    if (cc.list.length) metaParts.push(`cc: ${cc.list.join(", ")}`);
+    metaParts.push(`tiêu đề: ${subjLabel}`);
+    const meta = metaParts.join("; ");
+
+    if (!isCloseSource) {
+      return {
+        text: `Gửi mail cho requester ticket #${code} (${meta}):\n<<<\n${cleanBody}\n>>>`,
+        context: {
+          confirmed: true,
+          action: "gui_mail_nhanh",
+          ticketCode: code,
+          cc: cc.list,
+          subject: cleanSubj,
+          body: cleanBody,
+        },
+      };
+    }
+
+    const selectedCodes = Array.isArray(opts.selectedCodes) ? opts.selectedCodes.map(normTicketCode).filter(Boolean) : [];
+    const rawRes = Array.isArray(opts.resolutions) ? opts.resolutions : [];
+    const resolutions = rawRes
+      .filter((r) => r && r.ticketCode)
+      .map((r) => ({ ticketCode: normTicketCode(r.ticketCode), resolution: sanitizeDelims(r.resolution || "") }));
+    const selLine = selectedCodes.length
+      ? `Giữ lựa chọn trên màn, chưa đóng ticket: ${selectedCodes.map((c) => "#" + c).join(", ")}.`
+      : "Giữ lựa chọn trên màn, chưa đóng ticket: không có.";
+    const lines = [
+      `Gửi mail cho requester ticket #${code} (${meta}):`,
+      "<<<",
+      cleanBody,
+      ">>>",
+      selLine,
+    ];
+    resolutions.forEach((r) => {
+      lines.push(`Kết quả xử lý đã sửa của #${r.ticketCode}:`);
+      lines.push("<<<");
+      lines.push(r.resolution);
+      lines.push(">>>");
+    });
     return {
-      text: `Gửi mail cho requester ticket #${code} (${meta}):\n<<<\n${cleanBody}\n>>>`,
+      text: lines.join("\n"),
       context: {
         confirmed: true,
         action: "gui_mail_nhanh",
+        source: "ilvg_close_ticket",
         ticketCode: code,
         cc: cc.list,
         subject: cleanSubj,
         body: cleanBody,
+        selectedCodes,
+        resolutions,
       },
     };
   }
 
-  async function sendQuickMail(ticketCode, draft) {
+  async function sendQuickMail(ticketCode, draft, opts) {
     const code = normTicketCode(ticketCode);
-    const payload = buildQuickMailMessage(code, draft);
+    const payload = buildQuickMailMessage(code, draft, opts);
     await updateModelContext(
       `Technician chuyển yêu cầu gửi mail cho requester ticket #${code}`,
       payload.context

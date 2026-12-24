@@ -103,10 +103,11 @@ def render_preview_host() -> str:
       ilvg_mail_preview: { title: "Mail chờ gửi cho requester", mails: [] },
       ilvg_close_ticket: {
         tickets: [
-          { code: "900001", id: "100000000000001", subject: "Hủy đơn nghỉ phép", requesterName: "Nguyễn A", requesterEmail: "a@example.com", status: "Open", processStatus: "DA_XU_LY", processDetail: "Đã hủy 2 đơn, đã gửi mail", resolution: "Đã hủy 2 đơn", mailSent: true },
-          { code: "900002", id: "100000000000002", subject: "Phân quyền QTNS", requesterName: "Lê C", requesterEmail: "c@example.com", status: "Resolved", processStatus: "DA_XU_LY", processDetail: "Đã có quyền, không cần cấp", resolution: "", mailSent: false },
-          { code: "900003", id: "100000000000003", subject: "Lỗi ảnh đại diện", requesterName: "Trần B", requesterEmail: "b@example.com", status: "Open", processStatus: "CAN_BAN_XEM", processDetail: "Kiểm tra lỗi ảnh trên giao diện" },
-          { code: "900004", id: "100000000000004", subject: "Mở khóa công", requesterName: "Phạm D", status: "Open", processStatus: "CHO_XAC_NHAN", processDetail: "Đã mở khóa 1 đơn, chờ gửi mail" },
+          { code: "900001", id: "100000000000001", subject: "Hủy đơn nghỉ phép", requesterName: "Nguyễn A", requesterEmail: "a@example.com", status: "Open", processStatus: "DA_XU_LY", processDetail: "Đã hủy 2 đơn", resolution: "Đã hủy 2 đơn nghỉ phép", mailStatus: "DA_GUI", mailDetail: "Đã gửi mail báo xử lý xong" },
+          { code: "900002", id: "100000000000002", subject: "Phân quyền QTNS", requesterName: "Lê C", requesterEmail: "c@example.com", status: "Open", processStatus: "CHO_XAC_NHAN", processDetail: "Đã gán quyền, chờ gửi mail", currentResolution: "Đã gán quyền HR cho 1 nhân viên", mailStatus: "CHUA_GUI", mailDraft: "Kính gửi anh/chị:\\nIT đã xử lý xong yêu cầu của anh/chị. Anh/chị vui lòng kiểm tra lại nhé.\\nRegards," },
+          { code: "900003", id: "100000000000003", subject: "Lỗi ảnh đại diện", requesterName: "Trần B", requesterEmail: "b@example.com", status: "On Hold", processStatus: "CAN_BAN_XEM", processDetail: "Kiểm tra lỗi ảnh trên giao diện" },
+          { code: "900004", id: "100000000000004", subject: "Thiếu mã yêu cầu", requesterName: "Phạm D", requesterEmail: "d@example.com", status: "Open", processStatus: "LOI", processDetail: "Chưa gửi được mail", mailStatus: "LOI", mailDetail: "Ticket không gán cho bạn" },
+          { code: "900005", id: "100000000000005", subject: "Mở khóa công", requesterName: "Vũ E", requesterEmail: "e@example.com", status: "Resolved", processStatus: "DA_XU_LY", processDetail: "Đã mở khóa 1 đơn", resolution: "Đã mở khóa công cho 1 đơn", mailStatus: "KHONG_RO" },
         ],
       },
       ilvg_status_dashboard: { title: "Kết quả xử lý ILVG", results: [] },
