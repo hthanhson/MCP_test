@@ -528,7 +528,11 @@ def test_close_ticket_rules_and_fallbacks():
     assert 'id="ct-confirm-strip"' in html
     assert "Trạng thái ticket" in html
     assert ">Xử lý<" in html
-    assert ">Mail<" in html
+    assert ">Thao tác<" in html
+    assert ">Mail<" not in html
+    assert "ct-col-act" in html
+    assert '<div class="act-group">${editHtml}${mailHtml}</div>' in html
+    assert "act-spacer" in html
     assert "trong cuộc chat này" in html
     assert "Đã có trên ticket" in html
     assert "từ màn đóng ticket" in html

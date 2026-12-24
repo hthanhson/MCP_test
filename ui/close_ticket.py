@@ -3,18 +3,18 @@
 from .shared import build_mcp_app_html
 
 _CSS = """
-.ct-table { width: 100%; table-layout: fixed; min-width: 640px; }
+.ct-table { width: 100%; table-layout: fixed; min-width: 672px; }
 .ct-table th, .ct-table td { vertical-align: middle; }
 .ct-col-chk { width: 34px; text-align: center; padding-left: 5px; padding-right: 4px; }
 .ct-col-code { width: 76px; }
 .ct-col-desc { width: auto; min-width: 140px; }
 .ct-col-ticket-st { width: 112px; text-align: center; }
 .ct-col-proc { width: 144px; }
-.ct-col-res { width: 25%; min-width: 170px; }
-.ct-col-mail { width: 52px; text-align: center; padding-left: 4px; padding-right: 6px; }
+.ct-col-res { width: 24%; min-width: 160px; }
+.ct-col-act { width: 84px; text-align: center; padding-left: 4px; padding-right: 6px; white-space: nowrap; }
 .ct-table thead th.ct-col-chk,
 .ct-table thead th.ct-col-ticket-st,
-.ct-table thead th.ct-col-mail { text-align: center; }
+.ct-table thead th.ct-col-act { text-align: center; }
 .ct-table .chk { vertical-align: middle; margin: 0; }
 .chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent); }
 .chk:disabled { cursor: not-allowed; }
@@ -85,13 +85,13 @@ _CSS = """
 }
 .ct-mail-opt.disabled { opacity: 0.55; cursor: not-allowed; }
 .ct-edit-btn {
-  min-width: 26px;
-  min-height: 26px;
-  width: 26px;
-  height: 26px;
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
 }
-.ct-edit-btn svg { width: 14px; height: 14px; }
+.ct-edit-btn svg { width: 17px; height: 17px; }
 @media (max-width: 719px) {
   .ct-sub-desc, .ct-sub-req { display: none; }
 }
@@ -128,7 +128,7 @@ _BODY = """
         <th class="ct-col-ticket-st">Trạng thái ticket</th>
         <th class="ct-col-proc">Xử lý</th>
         <th class="ct-col-res">Kết quả xử lý</th>
-        <th class="ct-col-mail">Mail</th>
+        <th class="ct-col-act">Thao tác</th>
       </tr>
     </thead>
     <tbody id="ct-tbody">
@@ -140,11 +140,11 @@ _BODY = """
 <div class="ct-foot-wrap">
   <div id="ct-confirm-strip" class="banner banner-warn ct-confirm-strip" style="display:none" role="region" aria-label="Xác nhận đóng ticket có cảnh báo"></div>
   <div class="ct-foot-top" id="ct-mail-row">
+    <div class="pager" id="ct-pager" role="navigation" aria-label="Phân trang"></div>
     <label class="ct-mail-opt" id="ct-mail-label">
       <input type="checkbox" class="chk" id="ct-mail-chk" />
       <span id="ct-mail-text">Gửi mail báo requester cho ticket chưa gửi mail (0)</span>
     </label>
-    <div class="pager" id="ct-pager" role="navigation" aria-label="Phân trang"></div>
   </div>
   <div class="ct-foot-bottom" id="ct-action-row">
     <span class="footer-meta" id="ct-selection-info">Đã chọn 0/10 ticket</span>
@@ -605,7 +605,7 @@ _JS = r"""
         const warnHtml = t.warning ? `<div class="res-warn">⚠ ${esc(t.warning)}</div>` : "";
         const procHtml = `<div class="proc-stack"><span class="badge ${pm.cls}">${esc(pm.label)}</span>${procDetailHtml}${warnHtml}</div>`;
 
-        // Column 6: Kết quả xử lý
+        // Column 6: Kết quả xử lý (edit trigger lives in Thao tác column)
         let resHtml = "";
         if (state.editingCode === code) {
           resHtml = `
@@ -633,16 +633,20 @@ _JS = r"""
           } else {
             textHtml = `<div class="res-text muted-italic">(chưa có)</div>`;
           }
-          const canEdit = t.selectable && !state.submitted && !state.sending && !isTempClosing;
-          const editBtn = canEdit
-            ? `<button type="button" class="icon-btn ct-edit-btn" data-code="${esc(code)}" aria-label="${esc("Sửa kết quả xử lý #" + code)}" title="Sửa kết quả xử lý">${ICONS.editPencil}</button>`
-            : "";
-          resHtml = `<div class="res-top">${textHtml}${editBtn}</div>${metaBadges ? `<div class="res-meta">${metaBadges}</div>` : ""}`;
+          resHtml = `<div class="res-top">${textHtml}</div>${metaBadges ? `<div class="res-meta">${metaBadges}</div>` : ""}`;
         }
 
-        // Column 7: Mail icon
-        const mInfo = getMailIconInfo(t);
+        // Column 7: Thao tác (Sửa kết quả xử lý + Mail)
         const editingLock = Boolean(state.editingCode);
+        const editDisabled = editingLock || state.submitted || state.sending || isTempClosing;
+        const editTip = editingLock
+          ? "Lưu hoặc hủy phần đang sửa trước"
+          : `Sửa kết quả xử lý #${code}`;
+        const editHtml = t.selectable
+          ? `<button type="button" class="icon-btn ct-edit-btn" data-code="${esc(code)}" aria-label="${esc(editTip)}" title="${esc(editTip)}" ${editDisabled ? "disabled" : ""}>${ICONS.editPencil}</button>`
+          : `<span class="act-spacer" aria-hidden="true"></span>`;
+
+        const mInfo = getMailIconInfo(t);
         const canceled = isCanceledStatus(t);
         const mailDisabled = canceled || editingLock || state.submitted || state.sending || state.tempMailing.has(code);
         const mailTip = state.tempMailing.has(code)
@@ -667,7 +671,7 @@ _JS = r"""
           <td class="ct-col-ticket-st"><div class="st-stack">${ticketStHtml}</div></td>
           <td class="ct-col-proc">${procHtml}</td>
           <td class="ct-col-res">${resHtml}</td>
-          <td class="ct-col-mail">${mailHtml}</td>
+          <td class="ct-col-act"><div class="act-group">${editHtml}${mailHtml}</div></td>
         </tr>`;
       }).join("");
     }
