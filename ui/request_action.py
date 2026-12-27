@@ -67,10 +67,11 @@ _JS = r"""
   REQUEST_TYPE_OPTIONS.forEach((o) => { REQUEST_TYPE_OPTION_MAP[o.value] = o.label; });
 
   const STATUS_OPTIONS = [
+    { value: "2", label: "Đã duyệt" },
     { value: "4", label: "Đã hủy" },
     { value: "6", label: "Không thành công" },
   ];
-  const STATUS_OPTION_MAP = { "4": "Đã hủy", "6": "Không thành công" };
+  const STATUS_OPTION_MAP = { "2": "Đã duyệt", "4": "Đã hủy", "6": "Không thành công" };
 
   let state = {
     mode: "cap_nhat_yeu_cau",
@@ -240,14 +241,16 @@ _JS = r"""
 
   function buildStatusSelectHtml(r, i, dis) {
     const stVal = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
-    const matchedStandard = stVal === "4" || stVal === "6";
+    const isCancelAction = String(r.action || "Hủy").startsWith("H");
+    const matchedStandard = stVal === "2" || stVal === "4" || stVal === "6";
     const opts = [];
     if (!matchedStandard) {
       const otherLabel = String(r.newStatusLabel || "").trim() || "Chưa rõ trạng thái";
       opts.push(`<option value="${esc(stVal)}" selected>${esc(otherLabel)}</option>`);
     }
     STATUS_OPTIONS.forEach((o) => {
-      opts.push(`<option value="${esc(o.value)}" ${stVal === o.value ? "selected" : ""}>${esc(o.label)}</option>`);
+      const optDis = o.value === "2" && isCancelAction ? "disabled" : "";
+      opts.push(`<option value="${esc(o.value)}" ${stVal === o.value ? "selected" : ""} ${optDis}>${esc(o.label)}</option>`);
     });
     return `<select class="select input-sm cell-select-st ra-field" data-idx="${i}" data-key="newProcessStatusId" ${dis}>${opts.join("")}</select>`;
   }

@@ -583,6 +583,7 @@ def test_request_action_and_review_builder_business_ui():
         "Làm thêm giờ (OT)",
         "Thay ảnh đại diện",
         "Chọn loại đơn",
+        "Đã duyệt",
         "Đã hủy",
         "Không thành công",
         "Chưa rõ trạng thái",
@@ -590,6 +591,8 @@ def test_request_action_and_review_builder_business_ui():
         "HH:mm",
     ):
         assert lbl in ra_app_js, f"Missing label in request_action: {lbl}"
+    assert 'o.value === "2" && isCancelAction ? "disabled" : ""' in ra_app_js
+    assert 'if (raw === "Hủy")' in ra_app_js
     # Column headers must drop (mã), (YYYYMMDD), (HHMMSS)
     assert "<th>Loại đơn</th>" in ra_html
     assert "<th>Ngày mới</th>" in ra_html

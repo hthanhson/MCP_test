@@ -101,6 +101,31 @@ def test_business_labels_and_dd_mm_yyyy_errors():
     assert "Pool: Chưa có tên (ID 102)" in sw_no_name["summaryLines"]
 
 
+def test_status_2_approved_rules():
+    ok = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "19330129.1", "requestTypeId": "2", "action": "Cập nhật", "newProcessStatusId": "2"},
+            ],
+        }
+    )
+    assert ok["valid"] is True
+    assert ok["rows"][0]["newProcessStatusId"] == 2
+    assert ok["rows"][0]["newStatusLabel"] == "Đã duyệt"
+
+    bad = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "19330129.1", "requestTypeId": "2", "action": "Hủy", "newProcessStatusId": "2"},
+            ],
+        }
+    )
+    assert bad["valid"] is False
+    assert any("Đã duyệt" in e and "Cập nhật" in e for e in bad["errors"])
+
+
 def test_validate_request_action_valid_and_unknown_type():
     ok = validate_request_action(
         {

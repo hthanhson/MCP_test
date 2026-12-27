@@ -205,6 +205,11 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             errors.append(f"Dòng {idx} ({req_id}): trạng thái mới không hợp lệ.")
 
+        if action.lower().startswith("h") and status_id == 2:
+            errors.append(
+                f"Dòng {idx} ({req_id}): trạng thái Đã duyệt chỉ chọn được khi thao tác là Cập nhật."
+            )
+
         for field_key, label in (("startDate", "Ngày bắt đầu"), ("endDate", "Ngày kết thúc")):
             val = str(row.get(field_key) or "").strip()
             if val and not _is_valid_date_compact(val):
