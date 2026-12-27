@@ -139,8 +139,20 @@ _JS = r"""
     return String(r.newStatusLabel || "").trim() || "Chưa rõ trạng thái";
   }
 
+  function classifyAction(r) {
+    const low = String((r && r.action) || "").trim().toLowerCase();
+    if (low === "hủy") return "cancel";
+    if (low === "cập nhật") return "update";
+    return "unknown";
+  }
+
   function isCancelAction(r) {
-    return String((r && r.action) || "Hủy").trim().toLowerCase().startsWith("h");
+    return classifyAction(r) === "cancel";
+  }
+
+  function hasAnyUnknownAction() {
+    if (state.mode === "mo_khoa_cong") return false;
+    return state.requests.some((r) => classifyAction(r) === "unknown");
   }
 
   function isStatusUnselected(r) {
@@ -206,7 +218,7 @@ _JS = r"""
     if (warns.length) {
       parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${warns.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
-    if (!errs.length && !state.systemError && !hasAnyUnselectedType() && !hasAnyUnselectedStatus() && state.requests.length) {
+    if (!errs.length && !state.systemError && !hasAnyUnknownAction() && !hasAnyUnselectedType() && !hasAnyUnselectedStatus() && state.requests.length) {
       parts.push(`<div class="banner banner-ok">Đã kiểm tra: tất cả dòng hợp lệ, sẵn sàng để bạn xác nhận.</div>`);
     }
     box.innerHTML = parts.join("");
@@ -215,16 +227,19 @@ _JS = r"""
       state.sending ||
       Boolean(state.systemError) ||
       errs.length > 0 ||
+      hasAnyUnknownAction() ||
       hasAnyUnselectedType() ||
       hasAnyUnselectedStatus() ||
       state.requests.length === 0;
     document.getElementById("ra-cancel").disabled = state.submitted || state.sending;
     document.getElementById("ra-validate").disabled = state.submitted || state.sending;
-    const missingLabel = hasAnyUnselectedType() && hasAnyUnselectedStatus()
-      ? "Chưa chọn loại đơn và trạng thái mới"
-      : (hasAnyUnselectedType()
-          ? "Chưa chọn loại đơn"
-          : (hasAnyUnselectedStatus() ? "Chưa chọn trạng thái mới" : `${state.requests.length} dòng hợp lệ`));
+    const missingParts = [];
+    if (hasAnyUnknownAction()) missingParts.push("chưa rõ thao tác");
+    if (hasAnyUnselectedType()) missingParts.push("chưa chọn loại đơn");
+    if (hasAnyUnselectedStatus()) missingParts.push("chưa chọn trạng thái mới");
+    const missingLabel = missingParts.length
+      ? missingParts.join(", ").replace(/^./, (c) => c.toUpperCase())
+      : `${state.requests.length} dòng hợp lệ`;
     document.getElementById("ra-hint").textContent = state.submitted
       ? "Đã gửi xác nhận"
       : (allErrs.length
@@ -362,7 +377,14 @@ _JS = r"""
         if (grouped) rowsHtml.push(buildGroupHeader(g.key, g.tkId, 6));
         g.items.forEach(({ r, i }) => {
           const typeVal = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId).trim();
-          const isBlocked = [1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25].includes(Number(typeVal));
+          const actKind = classifyAction(r);
+          const isUnknownAct = actKind === "unknown";
+          const isBlocked = isUnknownAct || [1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25].includes(Number(typeVal));
+          const actCellHtml = actKind === "cancel"
+            ? `<span class="badge badge-warn">Hủy</span>`
+            : (actKind === "update"
+                ? `<span class="badge badge-info">Cập nhật</span>`
+                : `<span class="badge badge-err">Chưa rõ thao tác</span><div style="font-size:11px;margin-top:2px;color:var(--err-fg)">Chỉ hỗ trợ Hủy hoặc Cập nhật</div>`);
           const dis = state.submitted || state.sending ? "disabled" : "";
           const sdDisp = compactToDisplayDate(r.startDate);
           const edDisp = compactToDisplayDate(r.endDate);
@@ -375,9 +397,7 @@ _JS = r"""
               ${r.currentStatus ? `<div class="muted" style="font-size:11px">Hiện tại: ${esc(r.currentStatus)}</div>` : ""}
             </td>
             <td>${buildTypeSelectHtml(r, i, dis)}</td>
-            <td>
-              <span class="badge ${isCancelAction(r) ? "badge-warn" : "badge-info"}">${esc(isCancelAction(r) ? "Hủy" : (r.action || "Cập nhật"))}</span>
-            </td>
+            <td>${actCellHtml}</td>
             <td>${buildStatusCellHtml(r, i, dis)}</td>
             <td>
               <div style="display:flex;gap:4px">
@@ -482,7 +502,7 @@ _JS = r"""
         return copy;
       });
       state.statusEditable = state.requests.map((r) => {
-        if (state.mode === "mo_khoa_cong" || isCancelAction(r)) return false;
+        if (state.mode === "mo_khoa_cong" || classifyAction(r) !== "update") return false;
         const initSt = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
         return initSt === "" || initSt === "?";
       });
@@ -500,7 +520,7 @@ _JS = r"""
   document.getElementById("ra-confirm").addEventListener("click", async () => {
     if (state.submitted || state.sending) return;
     await runValidation();
-    if (!state.validation || !state.validation.valid || hasAnyUnselectedType() || hasAnyUnselectedStatus() || state.systemError) return;
+    if (!state.validation || !state.validation.valid || hasAnyUnknownAction() || hasAnyUnselectedType() || hasAnyUnselectedStatus() || state.systemError) return;
     state.sending = true;
     renderTable();
 
@@ -515,7 +535,7 @@ _JS = r"""
       const et = compactToDisplayTime(r.endTime);
       const dates = (sd || ed) ? `, ngày ${sd || "-"} → ${ed || "-"}` : "";
       const times = (st || et) ? `, giờ ${st || "-"} → ${et || "-"}` : "";
-      return `${r.action || "Hủy"} đơn ${r.requestId} (${tkPart}loại ${getRequestTypeLabel(r)}, trạng thái ${getStatusLabel(r)}${dates}${times})`;
+      return `${r.action} đơn ${r.requestId} (${tkPart}loại ${getRequestTypeLabel(r)}, trạng thái ${getStatusLabel(r)}${dates}${times})`;
     });
     await updateModelContext(
       `Technician đã xác nhận ${isUnlock ? "mở khóa công" : "cập nhật/hủy yêu cầu ILVG"}`,

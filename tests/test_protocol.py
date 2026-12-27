@@ -595,6 +595,9 @@ def test_request_action_and_review_builder_business_ui():
     assert "state.statusEditable" in ra_app_js
     assert 'data-key="action"' not in ra_app_js
     assert "hasAnyUnselectedStatus()" in ra_app_js
+    assert "hasAnyUnknownAction()" in ra_app_js
+    assert "Chưa rõ thao tác" in ra_app_js
+    assert 'r.action || "Hủy"' not in ra_app_js
     assert 'copy.newProcessStatusId = "4"' in ra_app_js
     # Column headers must drop (mã), (YYYYMMDD), (HHMMSS)
     assert "<th>Loại đơn</th>" in ra_html

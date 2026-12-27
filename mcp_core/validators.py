@@ -168,6 +168,17 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             )
             continue
 
+        action = str(row.get("action") or "").strip()
+        action_low = action.lower()
+        is_cancel = action_low == "hủy"
+        is_update = action_low == "cập nhật"
+        blocked = False
+        if not is_cancel and not is_update:
+            blocked = True
+            errors.append(
+                f"Dòng {idx} ({req_id or '?'}): chưa rõ thao tác (chỉ hỗ trợ Hủy hoặc Cập nhật)."
+            )
+
         raw_type = row.get("requestTypeId")
         type_id: int | None = None
         try:
@@ -177,7 +188,6 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             errors.append(f"Dòng {idx} ({req_id}): loại đơn không hợp lệ.")
 
-        blocked = False
         if type_id in NOTE_ONLY_REQUEST_TYPES:
             blocked = True
             label = REQUEST_TYPE_LABELS[type_id]
@@ -191,21 +201,22 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
                 f"Dòng {idx} ({req_id}): loại đơn {label} KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
             )
 
-        action = str(row.get("action") or "Hủy").strip()
         raw_status = row.get("newProcessStatusId")
         status_id: int | None = None
         try:
             parsed_status, status_text = _parse_int_field(raw_status)
-            if action.lower().startswith("h"):
+            if is_cancel:
                 status_id = 4 if parsed_status is None and status_text in ("", "?") else parsed_status
-            else:
+            elif is_update:
                 status_id = parsed_status
                 if status_id is None:
                     errors.append(f"Dòng {idx} ({req_id}): chưa chọn trạng thái mới.")
+            else:
+                status_id = parsed_status
         except ValueError:
             errors.append(f"Dòng {idx} ({req_id}): trạng thái mới không hợp lệ.")
 
-        if action.lower().startswith("h") and status_id == 2:
+        if is_cancel and status_id == 2:
             errors.append(
                 f"Dòng {idx} ({req_id}): trạng thái Đã duyệt chỉ chọn được khi thao tác là Cập nhật."
             )

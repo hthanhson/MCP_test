@@ -126,6 +126,26 @@ def test_status_2_approved_rules():
     assert any("Đã duyệt" in e and "Cập nhật" in e for e in bad["errors"])
 
 
+def test_missing_or_invalid_action_rejected_no_default_cancel():
+    res = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "19330129.1", "requestTypeId": "2"},
+                {"requestId": "19330130.1", "requestTypeId": "2", "action": "Xóa"},
+                {"requestId": "19330131.1", "requestTypeId": "2", "action": "H"},
+            ],
+        }
+    )
+    assert res["valid"] is False
+    assert len(res["errors"]) == 3
+    for idx, row in enumerate(res["rows"]):
+        assert row["blocked"] is True
+        assert row["newProcessStatusId"] is None
+        assert f"Dòng {idx + 1}" in res["errors"][idx]
+        assert "chưa rõ thao tác" in res["errors"][idx].lower()
+
+
 def test_validate_request_action_valid_and_unknown_type():
     ok = validate_request_action(
         {
