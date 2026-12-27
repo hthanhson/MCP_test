@@ -146,6 +146,99 @@ def test_missing_or_invalid_action_rejected_no_default_cancel():
         assert "chưa rõ thao tác" in res["errors"][idx].lower()
 
 
+def test_dynamic_options_and_hard_blocks():
+    from mcp_core.config import FORBIDDEN_ADMIN_UPDATE_TYPES
+    from mcp_core.validators import normalize_code_options
+
+    # 1. With custom options (preserves order, skips bad/missing/non-numeric/dupes)
+    raw_st = [
+        {"code": "12", "label": "Chờ HR"},
+        {"code": "2", "label": "Đã phê duyệt (tùy chỉnh)"},
+        {"code": "12", "label": "Trùng phải bỏ"},
+        {"code": "abc", "label": "Không phải số"},
+        {"code": "", "label": "Thiếu code"},
+        {"code": "5", "label": ""},
+    ]
+    raw_types = [
+        {"code": "30", "label": "Loại đơn mới"},
+        {"code": "2", "label": "Nghỉ phép (tùy chỉnh)"},
+        {"code": "02", "label": "Trùng 02"},
+        {"code": "1", "label": "Cố mở khóa loại bị chặn"},
+        {"code": "20", "label": "Cố mở khóa BHXH"},
+    ]
+    sel_types, map_types = normalize_code_options(raw_types, blocked_codes=FORBIDDEN_ADMIN_UPDATE_TYPES)
+    assert sel_types == [
+        {"code": "30", "label": "Loại đơn mới"},
+        {"code": "2", "label": "Nghỉ phép (tùy chỉnh)"},
+    ]
+    assert map_types[1] == "Cố mở khóa loại bị chặn"
+
+    ok = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "statusOptions": raw_st,
+            "requestTypeOptions": raw_types,
+            "requests": [
+                {
+                    "requestId": "9001",
+                    "requestTypeId": "30",
+                    "requestTypeName": "Tên dòng thấp hơn ưu tiên",
+                    "action": "Cập nhật",
+                    "newProcessStatusId": "12",
+                    "newStatusLabel": "Tên dòng thấp hơn",
+                }
+            ],
+        }
+    )
+    assert ok["valid"] is True
+    assert ok["rows"][0]["requestTypeName"] == "Loại đơn mới"
+    assert ok["rows"][0]["newStatusLabel"] == "Chờ HR"
+
+    # Priority fallback: row label -> default table -> "Chưa rõ"
+    fb = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "9002", "requestTypeId": "99", "requestTypeName": "Từ dòng", "action": "Cập nhật", "newProcessStatusId": "88"},
+                {"requestId": "9003", "requestTypeId": "77", "action": "Cập nhật", "newProcessStatusId": "4"},
+            ],
+        }
+    )
+    assert fb["valid"] is True
+    assert fb["rows"][0]["requestTypeName"] == "Từ dòng"
+    assert fb["rows"][0]["newStatusLabel"] == "Chưa rõ"
+    assert fb["rows"][1]["requestTypeName"] == "Chưa rõ"
+    assert fb["rows"][1]["newStatusLabel"] == "Đã hủy"
+
+    # 2. Without options: default behavior unchanged & code 2 still blocked with Hủy
+    no_opt = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {"requestId": "9004", "requestTypeId": "2", "action": "Hủy", "newProcessStatusId": "2"},
+            ],
+        }
+    )
+    assert no_opt["valid"] is False
+    assert any("Đã duyệt" in e and "Cập nhật" in e for e in no_opt["errors"])
+
+    # 3. Trying to override blocked types via requestTypeOptions MUST still be blocked
+    blocked_attempt = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requestTypeOptions": raw_types,
+            "requests": [
+                {"requestId": "9005", "requestTypeId": "1", "action": "Hủy"},
+                {"requestId": "9006", "requestTypeId": "20", "action": "Cập nhật", "newProcessStatusId": "12"},
+            ],
+        }
+    )
+    assert blocked_attempt["valid"] is False
+    assert all(r["blocked"] for r in blocked_attempt["rows"])
+    assert "Cố mở khóa loại bị chặn" in blocked_attempt["errors"][0]
+    assert "Cố mở khóa BHXH" in blocked_attempt["errors"][1]
+
+
 def test_validate_request_action_valid_and_unknown_type():
     ok = validate_request_action(
         {
@@ -345,3 +438,70 @@ def test_edit_phase_quarter_date_validation():
     )
     assert bad["valid"] is False
     assert any("quý" in e.lower() for e in bad["errors"])
+
+
+def test_review_builder_dynamic_options_missing_and_unsupported():
+    # 1. Missing phase / org / stream from agent-sent lists -> "Không có trong danh sách"
+    missing = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM test",
+            "checkPhaseId": "999",
+            "checkPhases": [{"id": "512", "name": "Kỳ Q1/2027", "startDate": "2027-01-01", "endDate": "2027-03-31"}],
+            "orgIds": "45999999",
+            "orgUnits": [{"organization_id": "45002501", "organization_name": "Khối CNTT"}],
+            "formType": "OFF",
+            "formTypeOptions": [{"code": "OFF", "label": "Không đánh giá (tùy chỉnh)"}],
+            "reviewStreamCode": "1NF",
+            "reviewStreams": [{"code": "CUSTOM_S", "name": "Luồng riêng"}],
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+        }
+    )
+    assert missing["valid"] is False
+    assert missing["formConfig"] == ""
+    assert any("Kỳ đánh giá" in e and "Không có trong danh sách" in e for e in missing["errors"])
+    assert any("Đơn vị" in e and "Không có trong danh sách" in e for e in missing["errors"])
+    assert any("Luồng đánh giá" in e and "Không có trong danh sách" in e for e in missing["errors"])
+
+    # 2. Unsupported new formType & stream -> "Chưa hỗ trợ tạo trên thẻ", no formConfig generated
+    unsup = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM mới",
+            "checkPhaseId": "512",
+            "checkPhases": [{"id": "512", "name": "Kỳ Q1/2027", "startDate": "2027-01-01", "endDate": "2027-03-31"}],
+            "orgIds": "45002501",
+            "orgUnits": [{"organization_id": "45002501", "organization_name": "Khối CNTT"}],
+            "formType": "NEW_TYPE",
+            "formTypeOptions": [{"code": "NEW_TYPE", "label": "Biểu mẫu đặc biệt"}],
+            "reviewStreamCode": "NEW_STREAM",
+            "reviewStreams": [{"code": "NEW_STREAM", "name": "Luồng 3 cấp"}],
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+        }
+    )
+    assert unsup["valid"] is False
+    assert unsup["formConfig"] == ""
+    assert any("Biểu mẫu đặc biệt" in e and "Chưa hỗ trợ tạo trên thẻ" in e for e in unsup["errors"])
+    assert any("Luồng 3 cấp" in e and "Chưa hỗ trợ tạo trên thẻ" in e for e in unsup["errors"])
+
+    # 3. Valid custom label for supported OFF + 0NF succeeds
+    ok = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM OFF custom",
+            "checkPhaseId": "512",
+            "checkPhases": [{"id": "512", "name": "Kỳ Q1/2027", "startDate": "2027-01-01", "endDate": "2027-03-31"}],
+            "orgIds": "45002501",
+            "orgUnits": [{"organization_id": "45002501", "organization_name": "Khối CNTT"}],
+            "formType": "OFF",
+            "formTypeOptions": [{"code": "OFF", "label": "Không đánh giá (tùy chỉnh)"}],
+            "reviewStreamCode": "0NF",
+            "reviewStreams": [{"code": "0NF", "name": "Không cấp duyệt"}],
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+        }
+    )
+    assert ok["valid"] is True
+    assert ok["formConfig"] == ""

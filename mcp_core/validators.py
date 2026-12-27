@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from .config import (
+    FORBIDDEN_ADMIN_UPDATE_TYPES,
     FORM_TYPES,
     FORM_TYPE_LABELS,
     MANUAL_REVIEW_REQUEST_TYPES,
@@ -15,6 +16,8 @@ from .config import (
     REVIEW_STREAMS,
     ROLE_LABELS,
 )
+
+DIGITS_RE = re.compile(r"^\d+$")
 
 DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_COMPACT_RE = re.compile(r"^\d{8}$")
@@ -134,10 +137,65 @@ def _bilingual_json(vi: str, en: str, shared_labels: list[str], label: str) -> s
     return json.dumps({"vi": vi_s, "en": en_s}, ensure_ascii=False, separators=(",", ":"))
 
 
+def normalize_code_options(
+    raw_options: Any,
+    blocked_codes: set[int] | None = None,
+) -> tuple[list[dict[str, str]], dict[int, str]]:
+    """Sanitize optional [{code, label}] list keeping first-seen order.
+
+    Returns:
+      - selectable: entries with numeric code & non-empty label, deduped, excluding blocked_codes
+      - label_map: int code -> label for all valid numeric entries (used strictly for naming)
+    """
+    selectable: list[dict[str, str]] = []
+    label_map: dict[int, str] = {}
+    if not isinstance(raw_options, list):
+        return selectable, label_map
+    seen: set[int] = set()
+    for item in raw_options:
+        if not isinstance(item, dict):
+            continue
+        raw_code = str(item.get("code") if item.get("code") is not None else "").strip()
+        label = str(item.get("label") or "").strip()
+        if not raw_code or not label or not DIGITS_RE.match(raw_code):
+            continue
+        code_int = int(raw_code)
+        if code_int in seen:
+            continue
+        seen.add(code_int)
+        code_str = str(code_int)
+        label_map[code_int] = label
+        if blocked_codes and code_int in blocked_codes:
+            continue
+        selectable.append({"code": code_str, "label": label})
+    return selectable, label_map
+
+
+def _resolve_label(
+    code_int: int | None,
+    custom_map: dict[int, str],
+    row_label: Any,
+    default_map: dict[int, str],
+) -> str:
+    """Resolve display name: agent options -> row label -> default map -> 'Chưa rõ'."""
+    if code_int is not None and code_int in custom_map:
+        return custom_map[code_int]
+    row_lbl = str(row_label or "").strip()
+    if row_lbl:
+        return row_lbl
+    if code_int is not None and code_int in default_map:
+        return default_map[code_int]
+    return "Chưa rõ"
+
+
 def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate ILVG request update/cancel or attendance unlock rows."""
     mode = str(payload.get("mode") or "cap_nhat_yeu_cau").strip()
     rows = payload.get("requests") or []
+    _, custom_status_map = normalize_code_options(payload.get("statusOptions"))
+    _, custom_type_map = normalize_code_options(
+        payload.get("requestTypeOptions"), blocked_codes=FORBIDDEN_ADMIN_UPDATE_TYPES
+    )
     errors: list[str] = []
     warnings: list[str] = []
     normalized: list[dict[str, Any]] = []
@@ -188,17 +246,19 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             errors.append(f"Dòng {idx} ({req_id}): loại đơn không hợp lệ.")
 
+        resolved_type_name = _resolve_label(
+            type_id, custom_type_map, row.get("requestTypeName"), REQUEST_TYPE_LABELS
+        ) if type_id is not None else ""
+
         if type_id in NOTE_ONLY_REQUEST_TYPES:
             blocked = True
-            label = REQUEST_TYPE_LABELS[type_id]
             errors.append(
-                f"Dòng {idx} ({req_id}): loại đơn {label} KHÔNG được gọi thao tác quản trị — chỉ gửi mail cho requester."
+                f"Dòng {idx} ({req_id}): loại đơn {resolved_type_name} KHÔNG được gọi thao tác quản trị — chỉ gửi mail cho requester."
             )
         elif type_id in MANUAL_REVIEW_REQUEST_TYPES:
             blocked = True
-            label = REQUEST_TYPE_LABELS[type_id]
             errors.append(
-                f"Dòng {idx} ({req_id}): loại đơn {label} KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
+                f"Dòng {idx} ({req_id}): loại đơn {resolved_type_name} KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
             )
 
         raw_status = row.get("newProcessStatusId")
@@ -217,9 +277,14 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"Dòng {idx} ({req_id}): trạng thái mới không hợp lệ.")
 
         if is_cancel and status_id == 2:
+            approved_label = _resolve_label(2, custom_status_map, row.get("newStatusLabel"), PROCESS_STATUS_LABELS)
             errors.append(
-                f"Dòng {idx} ({req_id}): trạng thái Đã duyệt chỉ chọn được khi thao tác là Cập nhật."
+                f"Dòng {idx} ({req_id}): trạng thái {approved_label} chỉ chọn được khi thao tác là Cập nhật."
             )
+
+        resolved_status_name = _resolve_label(
+            status_id, custom_status_map, row.get("newStatusLabel"), PROCESS_STATUS_LABELS
+        ) if status_id is not None else ""
 
         for field_key, label in (("startDate", "Ngày bắt đầu"), ("endDate", "Ngày kết thúc")):
             val = str(row.get(field_key) or "").strip()
@@ -246,23 +311,18 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             )
 
         if type_id in (2, 3) and req_id and "." not in req_id:
-            type_label = REQUEST_TYPE_LABELS.get(type_id, "này")
             warnings.append(
-                f"Dòng {idx} ({req_id}): đơn {type_label} thường có phần sau dấu chấm (vd 7949117.1). Kiểm tra lại mã đầy đủ."
+                f"Dòng {idx} ({req_id}): đơn {resolved_type_name} thường có phần sau dấu chấm (vd 7949117.1). Kiểm tra lại mã đầy đủ."
             )
 
         normalized.append(
             {
                 "requestId": req_id,
                 "requestTypeId": type_id,
-                "requestTypeName": REQUEST_TYPE_LABELS.get(type_id, str(row.get("requestTypeName") or ""))
-                if type_id is not None
-                else "",
+                "requestTypeName": resolved_type_name,
                 "action": action,
                 "newProcessStatusId": status_id,
-                "newStatusLabel": PROCESS_STATUS_LABELS.get(status_id, str(row.get("newStatusLabel") or ""))
-                if status_id is not None
-                else "",
+                "newStatusLabel": resolved_status_name,
                 "startDate": sd,
                 "endDate": ed,
                 "startTime": str(row.get("startTime") or "").strip(),
@@ -277,6 +337,65 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
         "rows": normalized,
     }
+
+
+def normalize_string_code_options(
+    raw_options: Any,
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Sanitize optional [{code, label}] list keeping first-seen order."""
+    result: list[dict[str, str]] = []
+    label_map: dict[str, str] = {}
+    if not isinstance(raw_options, list):
+        return result, label_map
+    seen: set[str] = set()
+    for item in raw_options:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip()
+        label = str(item.get("label") or "").strip()
+        if not code or not label or code in seen:
+            continue
+        seen.add(code)
+        result.append({"code": code, "label": label})
+        label_map[code] = label
+    return result, label_map
+
+
+def normalize_stream_options(
+    raw_streams: Any,
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Sanitize optional [{code, name}] reviewStreams list keeping first-seen order."""
+    result: list[dict[str, str]] = []
+    name_map: dict[str, str] = {}
+    if not isinstance(raw_streams, list):
+        return result, name_map
+    seen: set[str] = set()
+    for item in raw_streams:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not code or not name or code in seen:
+            continue
+        seen.add(code)
+        result.append({"code": code, "name": name})
+        name_map[code] = name
+    return result, name_map
+
+
+def _check_missing_orgs(org_ids: list[str], raw_org_units: Any, errors: list[str]) -> None:
+    if not isinstance(raw_org_units, list) or not raw_org_units:
+        return
+    valid_ids = {
+        str(o.get("organization_id") or "").strip()
+        for o in raw_org_units
+        if isinstance(o, dict) and str(o.get("organization_id") or "").strip()
+    }
+    if not valid_ids:
+        return
+    for oid in org_ids:
+        if oid not in valid_ids:
+            errors.append(f"Đơn vị (ID {oid}): Không có trong danh sách.")
 
 
 def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
@@ -345,6 +464,8 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
             org_ids = _parse_org_ids(payload.get("orgIds"))
             if not org_ids:
                 errors.append("Chưa chọn đơn vị áp dụng.")
+            else:
+                _check_missing_orgs(org_ids, payload.get("orgUnits"), errors)
             summary_lines.append(f"Theo quý: {'Có' if payload.get('isQuarterly') else 'Không'}")
             summary_lines.append(f"Số đơn vị: {len(org_ids)}")
         if mode == "edit_phase":
@@ -361,6 +482,7 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
                 summary_lines.append(f"Thời gian quý: {_fmt_date_iso(q_start) or '-'} → {_fmt_date_iso(q_end) or '-'}")
             org_ids_edit = _parse_org_ids(payload.get("orgIds"))
             if org_ids_edit:
+                _check_missing_orgs(org_ids_edit, payload.get("orgUnits"), errors)
                 summary_lines.append(f"Số đơn vị: {len(org_ids_edit)}")
         if mode in ("edit_phase", "edit_form") and str(payload.get("status") or "") == "tat":
             warnings.append("QTNS không có API xóa: thao tác sẽ TẮT đối tượng thay vì xóa.")
@@ -387,18 +509,54 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
 
     org_ids = _parse_org_ids(payload.get("orgIds"))
 
+    custom_ft_list, custom_ft_map = normalize_string_code_options(payload.get("formTypeOptions"))
+    active_ft_map = custom_ft_map if custom_ft_list else FORM_TYPE_LABELS
+    custom_stream_list, custom_stream_map = normalize_stream_options(payload.get("reviewStreams"))
+    default_stream_map = {s["code"]: s["name"] for s in REVIEW_STREAMS}
+    active_stream_map = custom_stream_map if custom_stream_list else default_stream_map
+
     if not check_phase_id:
         errors.append("Chưa chọn kỳ đánh giá.")
-    if form_type not in FORM_TYPES:
-        errors.append(
-            f"Loại biểu mẫu phải là một trong: {', '.join(FORM_TYPE_LABELS[ft] for ft in FORM_TYPES)}."
-        )
-    if stream_code not in VALID_STREAM_CODES:
-        errors.append(
-            f"Luồng đánh giá phải là một trong: {', '.join(s['name'] for s in REVIEW_STREAMS)}."
-        )
+    else:
+        raw_phases = payload.get("checkPhases")
+        if isinstance(raw_phases, list) and raw_phases:
+            valid_phase_ids = {
+                str(p.get("id") or "").strip()
+                for p in raw_phases
+                if isinstance(p, dict) and str(p.get("id") or "").strip()
+            }
+            if valid_phase_ids and check_phase_id not in valid_phase_ids:
+                errors.append(f"Kỳ đánh giá (ID {check_phase_id}): Không có trong danh sách.")
+
+    unsupported_structure = False
+    if form_type not in active_ft_map:
+        if custom_ft_list and form_type:
+            errors.append(f"Loại biểu mẫu ({form_type}): Không có trong danh sách.")
+        else:
+            errors.append(
+                f"Loại biểu mẫu phải là một trong: {', '.join(active_ft_map.values())}."
+            )
+        unsupported_structure = True
+    elif form_type not in FORM_TYPES:
+        errors.append(f"Loại biểu mẫu {active_ft_map[form_type]}: Chưa hỗ trợ tạo trên thẻ.")
+        unsupported_structure = True
+
+    if stream_code not in active_stream_map:
+        if custom_stream_list and stream_code:
+            errors.append(f"Luồng đánh giá ({stream_code}): Không có trong danh sách.")
+        else:
+            errors.append(
+                f"Luồng đánh giá phải là một trong: {', '.join(active_stream_map.values())}."
+            )
+        unsupported_structure = True
+    elif stream_code not in VALID_STREAM_CODES:
+        errors.append(f"Luồng đánh giá {active_stream_map[stream_code]}: Chưa hỗ trợ tạo trên thẻ.")
+        unsupported_structure = True
+
     if not org_ids:
         errors.append("Chưa chọn đơn vị áp dụng.")
+    else:
+        _check_missing_orgs(org_ids, payload.get("orgUnits"), errors)
 
     # Phase cross-checks if phase info provided
     phase_start = str(payload.get("phaseStartDate") or "").strip()
@@ -416,6 +574,15 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
 
     form_config_str = ""
     summary_lines: list[str] = []
+
+    if unsupported_structure:
+        return {
+            "valid": False,
+            "errors": errors,
+            "warnings": warnings,
+            "summaryLines": summary_lines,
+            "formConfig": "",
+        }
 
     if form_type == "OFF":
         summary_lines.append("Cấu hình: Không cần")

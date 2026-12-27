@@ -586,7 +586,7 @@ def test_request_action_and_review_builder_business_ui():
         "Đã duyệt",
         "Đã hủy",
         "Không thành công",
-        "Chưa rõ trạng thái",
+        "Chưa rõ",
         "dd/MM/yyyy",
         "HH:mm",
     ):
@@ -599,6 +599,28 @@ def test_request_action_and_review_builder_business_ui():
     assert "Chưa rõ thao tác" in ra_app_js
     assert 'r.action || "Hủy"' not in ra_app_js
     assert 'copy.newProcessStatusId = "4"' in ra_app_js
+    assert "statusOptions: state.rawStatusOptions" in ra_app_js
+    assert "requestTypeOptions: state.rawRequestTypeOptions" in ra_app_js
+
+    # Verify ilvg_request_action_preview handles dynamic options & still blocks forbidden types
+    _, dyn_resp, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_request_action_preview",
+            "arguments": {
+                "mode": "cap_nhat_yeu_cau",
+                "statusOptions": [{"code": "12", "label": "Chờ HR"}, {"code": "2", "label": "Đã phê duyệt"}],
+                "requestTypeOptions": [{"code": "30", "label": "Đơn mới"}, {"code": "1", "label": "Hack"}],
+                "requests": [{"requestId": "999", "requestTypeId": "30", "action": "Cập nhật", "newProcessStatusId": "12"}],
+            },
+        },
+    )
+    dyn_sc = dyn_resp["result"]["structuredContent"]
+    assert dyn_sc["statusOptions"] == [{"code": "12", "label": "Chờ HR"}, {"code": "2", "label": "Đã phê duyệt"}]
+    assert dyn_sc["requestTypeOptions"] == [{"code": "30", "label": "Đơn mới"}]
+    assert dyn_sc["validation"]["valid"] is True
+    assert dyn_sc["validation"]["rows"][0]["newStatusLabel"] == "Chờ HR"
+    assert dyn_sc["validation"]["rows"][0]["requestTypeName"] == "Đơn mới"
     # Column headers must drop (mã), (YYYYMMDD), (HHMMSS)
     assert "<th>Loại đơn</th>" in ra_html
     assert "<th>Ngày mới</th>" in ra_html
@@ -627,6 +649,26 @@ def test_request_action_and_review_builder_business_ui():
     assert 'data-key="id"' not in rb_html
     assert "Thang điểm 360NF" not in rb_html
     assert "trạng thái ${statusLabel(f.status)}" in rb_app_js
+    assert "Không có trong danh sách" in rb_app_js
+    assert "Chưa hỗ trợ tạo trên thẻ" in rb_app_js
+    assert "formTypeOptions: state.rawFormTypeOptions" in rb_app_js
+    assert "reviewStreams: state.rawReviewStreams" in rb_app_js
+
+    # Verify ilvg_review_builder keeps only agent-sent reviewStreams & formTypeOptions (no mixing)
+    _, rb_dyn, _ = _rpc(
+        "tools/call",
+        {
+            "name": "ilvg_review_builder",
+            "arguments": {
+                "mode": "create_form",
+                "formTypeOptions": [{"code": "NV", "label": "Nhân viên mới"}],
+                "reviewStreams": [{"code": "1NF", "name": "1 cấp duyệt"}],
+            },
+        },
+    )
+    rb_sc = rb_dyn["result"]["structuredContent"]
+    assert rb_sc["formTypeOptions"] == [{"code": "NV", "label": "Nhân viên mới"}]
+    assert rb_sc["reviewStreams"] == [{"code": "1NF", "name": "1 cấp duyệt"}]
 
 
 def test_live_http_server_and_api_key_auth():

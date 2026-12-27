@@ -5,13 +5,20 @@ from typing import Any, Callable
 
 from .config import (
     DEFAULT_CSP,
+    FORBIDDEN_ADMIN_UPDATE_TYPES,
     MCP_APPS_MIME_TYPE,
     REQUEST_TYPE_LABELS,
     REVIEW_STREAMS,
     SDP_REQUEST_URL_TEMPLATE,
     UI_URIS,
 )
-from .validators import build_form_config, validate_request_action
+from .validators import (
+    build_form_config,
+    normalize_code_options,
+    normalize_stream_options,
+    normalize_string_code_options,
+    validate_request_action,
+)
 
 
 def _text_result(text: str, structured: dict[str, Any], is_error: bool = False) -> dict[str, Any]:
@@ -149,8 +156,19 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
     requests = args.get("requests")
     if not isinstance(requests, list):
         requests = []
+    status_options, status_label_map = normalize_code_options(args.get("statusOptions"))
+    type_options, type_label_map = normalize_code_options(
+        args.get("requestTypeOptions"), blocked_codes=FORBIDDEN_ADMIN_UPDATE_TYPES
+    )
 
-    validation = validate_request_action({"mode": mode, "requests": requests})
+    validation = validate_request_action(
+        {
+            "mode": mode,
+            "requests": requests,
+            "statusOptions": args.get("statusOptions"),
+            "requestTypeOptions": args.get("requestTypeOptions"),
+        }
+    )
     action_title = "Mở khóa giải trình công ILVG" if mode == "mo_khoa_cong" else "Cập nhật / Hủy yêu cầu ILVG"
     lines = [f"{action_title}" + (f" - Ticket #{ticket_code}" if ticket_code else "")]
     if system_error:
@@ -171,6 +189,10 @@ def _handle_request_action_preview(args: dict[str, Any]) -> dict[str, Any]:
         "systemError": system_error,
         "requests": requests,
         "requestTypeLabels": {str(k): v for k, v in REQUEST_TYPE_LABELS.items()},
+        "statusOptions": status_options,
+        "requestTypeOptions": type_options,
+        "statusLabelOverrides": {str(k): v for k, v in status_label_map.items()},
+        "requestTypeLabelOverrides": {str(k): v for k, v in type_label_map.items()},
         "validation": validation,
         "mailTargets": mail_targets,
     }
@@ -186,11 +208,9 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
     current = args.get("current") if isinstance(args.get("current"), dict) else {}
     check_phases = args.get("checkPhases") if isinstance(args.get("checkPhases"), list) else []
     org_units = args.get("orgUnits") if isinstance(args.get("orgUnits"), list) else []
-    review_streams = (
-        args.get("reviewStreams")
-        if isinstance(args.get("reviewStreams"), list) and args.get("reviewStreams")
-        else list(REVIEW_STREAMS)
-    )
+    custom_streams, _ = normalize_stream_options(args.get("reviewStreams"))
+    review_streams = custom_streams if custom_streams else list(REVIEW_STREAMS)
+    form_type_options, _ = normalize_string_code_options(args.get("formTypeOptions"))
     warnings = args.get("warnings") if isinstance(args.get("warnings"), list) else []
 
     mode_labels = {
@@ -220,6 +240,7 @@ def _handle_review_builder(args: dict[str, Any]) -> dict[str, Any]:
         "checkPhases": check_phases,
         "orgUnits": org_units,
         "reviewStreams": review_streams,
+        "formTypeOptions": form_type_options,
         "warnings": warnings,
         "mailTargets": mail_targets,
     }
@@ -690,6 +711,30 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                             },
                         },
                     },
+                    "statusOptions": {
+                        "type": "array",
+                        "description": "Danh sách trạng thái dropdown do agent gửi (giữ thứ tự). Không gửi hoặc rỗng thì dùng danh sách mặc định.",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string", "description": "Mã trạng thái dạng chuỗi số."},
+                                "label": {"type": "string", "description": "Tên trạng thái hiển thị."},
+                            },
+                        },
+                    },
+                    "requestTypeOptions": {
+                        "type": "array",
+                        "description": "Danh sách loại đơn dropdown do agent gửi (giữ thứ tự). Không gửi hoặc rỗng thì dùng danh sách mặc định. Các loại bị chặn vẫn bị chặn cứng trên server.",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string", "description": "Mã loại đơn dạng chuỗi số."},
+                                "label": {"type": "string", "description": "Tên loại đơn hiển thị."},
+                            },
+                        },
+                    },
                     "requests": {
                         "type": "array",
                         "items": {
@@ -765,6 +810,18 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "checkPhases": {"type": "array", "items": {"type": "object"}},
                     "orgUnits": {"type": "array", "items": {"type": "object"}},
                     "reviewStreams": {"type": "array", "items": {"type": "object"}},
+                    "formTypeOptions": {
+                        "type": "array",
+                        "description": "Danh sách loại biểu mẫu dropdown do agent gửi (giữ thứ tự). Không gửi hoặc rỗng thì dùng 4 loại mặc định.",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string"},
+                                "label": {"type": "string"},
+                            },
+                        },
+                    },
                     "warnings": {"type": "array", "items": {"type": "string"}},
                     "systemError": {"type": "string", "description": "Thông báo lỗi hệ thống (vd hết hạn Cookie 401, sai CSRF 403). Dù có lỗi vẫn gọi UI; UI hiển thị icon cảnh báo và hiện lỗi khi rê chuột."},
                     "mailTargets": {
@@ -987,6 +1044,28 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                 "properties": {
                     "mode": {"type": "string"},
                     "requests": {"type": "array", "items": {"type": "object"}},
+                    "statusOptions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string"},
+                                "label": {"type": "string"},
+                            },
+                        },
+                    },
+                    "requestTypeOptions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string"},
+                                "label": {"type": "string"},
+                            },
+                        },
+                    },
                 },
             },
             "_meta": {"ui": {"visibility": ["app"]}},
@@ -1023,6 +1102,20 @@ TOOL_REGISTRY: list[tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, A
                     "employeeId": {"type": "string"},
                     "role": {"type": "string"},
                     "newPersonId": {"type": "string"},
+                    "checkPhases": {"type": "array", "items": {"type": "object"}},
+                    "orgUnits": {"type": "array", "items": {"type": "object"}},
+                    "reviewStreams": {"type": "array", "items": {"type": "object"}},
+                    "formTypeOptions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["code", "label"],
+                            "properties": {
+                                "code": {"type": "string"},
+                                "label": {"type": "string"},
+                            },
+                        },
+                    },
                 },
             },
             "_meta": {"ui": {"visibility": ["app"]}},

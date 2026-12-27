@@ -54,24 +54,25 @@ _JS = r"""
   const { esc, sdpTicketUrl, openLink, callTool, sendMessage, updateModelContext, showToast, setErrors, setupQuickMailScreen } = window.ILVGMcpApp;
   const quickMail = setupQuickMailScreen();
 
-  const REQUEST_TYPE_OPTIONS = [
-    { value: "2", label: "Đăng ký nghỉ" },
-    { value: "3", label: "Công tác / đào tạo" },
-    { value: "4", label: "Thay đổi phân ca" },
-    { value: "5", label: "Sửa giờ vào - ra" },
-    { value: "7", label: "Nghỉ việc / chấm dứt HĐLĐ" },
-    { value: "13", label: "Làm thêm giờ (OT)" },
-    { value: "17", label: "Thay ảnh đại diện" },
+  const BLOCKED_TYPE_CODES = new Set([1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25]);
+  const DEFAULT_REQUEST_TYPE_OPTIONS = [
+    { code: "2", label: "Đăng ký nghỉ" },
+    { code: "3", label: "Công tác / đào tạo" },
+    { code: "4", label: "Thay đổi phân ca" },
+    { code: "5", label: "Sửa giờ vào - ra" },
+    { code: "7", label: "Nghỉ việc / chấm dứt HĐLĐ" },
+    { code: "13", label: "Làm thêm giờ (OT)" },
+    { code: "17", label: "Thay ảnh đại diện" },
   ];
-  const REQUEST_TYPE_OPTION_MAP = {};
-  REQUEST_TYPE_OPTIONS.forEach((o) => { REQUEST_TYPE_OPTION_MAP[o.value] = o.label; });
+  const DEFAULT_REQUEST_TYPE_MAP = {};
+  DEFAULT_REQUEST_TYPE_OPTIONS.forEach((o) => { DEFAULT_REQUEST_TYPE_MAP[o.code] = o.label; });
 
-  const STATUS_OPTIONS = [
-    { value: "2", label: "Đã duyệt" },
-    { value: "4", label: "Đã hủy" },
-    { value: "6", label: "Không thành công" },
+  const DEFAULT_STATUS_OPTIONS = [
+    { code: "2", label: "Đã duyệt" },
+    { code: "4", label: "Đã hủy" },
+    { code: "6", label: "Không thành công" },
   ];
-  const STATUS_OPTION_MAP = { "2": "Đã duyệt", "4": "Đã hủy", "6": "Không thành công" };
+  const DEFAULT_STATUS_MAP = { "2": "Đã duyệt", "4": "Đã hủy", "6": "Không thành công" };
 
   let state = {
     mode: "cap_nhat_yeu_cau",
@@ -84,10 +85,51 @@ _JS = r"""
     requests: [],
     statusEditable: [],
     requestTypeLabels: {},
+    statusOptions: [],
+    requestTypeOptions: [],
+    statusLabelOverrides: {},
+    requestTypeLabelOverrides: {},
+    rawStatusOptions: [],
+    rawRequestTypeOptions: [],
     validation: { valid: false, errors: [], warnings: [] },
     submitted: false,
     sending: false,
   };
+
+  function sanitizeOptions(raw, blockedSet) {
+    const selectable = [];
+    const labelMap = {};
+    if (!Array.isArray(raw)) return { selectable, labelMap };
+    const seen = new Set();
+    raw.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const rawCode = item.code === undefined || item.code === null ? "" : String(item.code).trim();
+      const label = String(item.label || "").trim();
+      if (!rawCode || !label || !/^\d+$/.test(rawCode)) return;
+      const codeNum = Number(rawCode);
+      if (seen.has(codeNum)) return;
+      seen.add(codeNum);
+      const codeStr = String(codeNum);
+      labelMap[codeStr] = label;
+      if (blockedSet && blockedSet.has(codeNum)) return;
+      selectable.push({ code: codeStr, label });
+    });
+    return { selectable, labelMap };
+  }
+
+  function normOptCode(raw) {
+    const s = raw === undefined || raw === null ? "" : String(raw).trim();
+    if (!s || s === "?") return s;
+    return /^\d+$/.test(s) ? String(Number(s)) : s;
+  }
+
+  function activeRequestTypeOptions() {
+    return state.requestTypeOptions.length ? state.requestTypeOptions : DEFAULT_REQUEST_TYPE_OPTIONS;
+  }
+
+  function activeStatusOptions() {
+    return state.statusOptions.length ? state.statusOptions : DEFAULT_STATUS_OPTIONS;
+  }
 
   function normCode(raw) {
     return String(raw || "").trim().replace(/^#+/, "");
@@ -128,15 +170,26 @@ _JS = r"""
   }
 
   function getRequestTypeLabel(r) {
-    const val = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId).trim();
+    const val = normOptCode(r.requestTypeId);
     if (!val || val === "?") return "Chọn loại đơn";
-    return REQUEST_TYPE_OPTION_MAP[val] || state.requestTypeLabels[val] || r.requestTypeName || "Loại đơn chưa xác định";
+    return (
+      state.requestTypeLabelOverrides[val] ||
+      String(r.requestTypeName || "").trim() ||
+      state.requestTypeLabels[val] ||
+      DEFAULT_REQUEST_TYPE_MAP[val] ||
+      "Chưa rõ"
+    );
   }
 
   function getStatusLabel(r) {
-    const val = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
-    if (STATUS_OPTION_MAP[val]) return STATUS_OPTION_MAP[val];
-    return String(r.newStatusLabel || "").trim() || "Chưa rõ trạng thái";
+    const val = normOptCode(r.newProcessStatusId);
+    if (!val || val === "?") return String(r.newStatusLabel || "").trim() || "Chưa rõ";
+    return (
+      state.statusLabelOverrides[val] ||
+      String(r.newStatusLabel || "").trim() ||
+      DEFAULT_STATUS_MAP[val] ||
+      "Chưa rõ"
+    );
   }
 
   function classifyAction(r) {
@@ -256,21 +309,21 @@ _JS = r"""
   }
 
   function buildTypeSelectHtml(r, i, dis) {
-    const typeVal = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId).trim();
+    const typeVal = normOptCode(r.requestTypeId);
     const isUnknown = typeVal === "" || typeVal === "?";
+    const list = activeRequestTypeOptions();
     const opts = [];
     if (isUnknown) {
       opts.push(`<option value="" selected>Chọn loại đơn</option>`);
     }
-    let matchedStandard = false;
-    REQUEST_TYPE_OPTIONS.forEach((o) => {
-      const sel = !isUnknown && typeVal === o.value;
-      if (sel) matchedStandard = true;
-      opts.push(`<option value="${esc(o.value)}" ${sel ? "selected" : ""}>${esc(o.label)}</option>`);
+    let matched = false;
+    list.forEach((o) => {
+      const sel = !isUnknown && typeVal === o.code;
+      if (sel) matched = true;
+      opts.push(`<option value="${esc(o.code)}" ${sel ? "selected" : ""}>${esc(o.label)}</option>`);
     });
-    if (!isUnknown && !matchedStandard) {
-      const otherLabel = state.requestTypeLabels[typeVal] || r.requestTypeName || "Loại đơn chưa xác định";
-      opts.push(`<option value="${esc(typeVal)}" selected>${esc(otherLabel)}</option>`);
+    if (!isUnknown && !matched) {
+      opts.push(`<option value="${esc(typeVal)}" selected>${esc(getRequestTypeLabel(r))}</option>`);
     }
     return `<select class="select input-sm cell-select-type ra-field" data-idx="${i}" data-key="requestTypeId" style="${isUnknown ? "border-color:var(--warn-fg)" : ""}" ${dis}>${opts.join("")}</select>`;
   }
@@ -279,15 +332,22 @@ _JS = r"""
     if (!state.statusEditable[i]) {
       return `<span>${esc(getStatusLabel(r))}</span>`;
     }
-    const stVal = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
+    const stVal = normOptCode(r.newProcessStatusId);
     const isUnknown = stVal === "" || stVal === "?";
+    const list = activeStatusOptions();
     const opts = [];
     if (isUnknown) {
       opts.push(`<option value="" selected>Chọn trạng thái</option>`);
     }
-    STATUS_OPTIONS.forEach((o) => {
-      opts.push(`<option value="${esc(o.value)}" ${!isUnknown && stVal === o.value ? "selected" : ""}>${esc(o.label)}</option>`);
+    let matched = false;
+    list.forEach((o) => {
+      const sel = !isUnknown && stVal === o.code;
+      if (sel) matched = true;
+      opts.push(`<option value="${esc(o.code)}" ${sel ? "selected" : ""}>${esc(o.label)}</option>`);
     });
+    if (!isUnknown && !matched) {
+      opts.push(`<option value="${esc(stVal)}" selected>${esc(getStatusLabel(r))}</option>`);
+    }
     return (
       `<select class="select input-sm cell-select-st ra-field" data-idx="${i}" data-key="newProcessStatusId" style="${isUnknown ? "border-color:var(--warn-fg)" : ""}" ${dis}>${opts.join("")}</select>` +
       `<div style="font-size:11px;margin-top:3px;color:var(--warn-fg)">Chọn đúng trạng thái đang có của đơn trên ILVG</div>`
@@ -379,7 +439,7 @@ _JS = r"""
           const typeVal = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId).trim();
           const actKind = classifyAction(r);
           const isUnknownAct = actKind === "unknown";
-          const isBlocked = isUnknownAct || [1, 8, 9, 14, 15, 16, 20, 21, 22, 23, 24, 25].includes(Number(typeVal));
+          const isBlocked = isUnknownAct || BLOCKED_TYPE_CODES.has(Number(typeVal));
           const actCellHtml = actKind === "cancel"
             ? `<span class="badge badge-warn">Hủy</span>`
             : (actKind === "update"
@@ -440,11 +500,17 @@ _JS = r"""
     } else if (key === "startTime" || key === "endTime") {
       state.requests[idx][key] = displayToCompactTime(raw);
     } else if (key === "requestTypeId") {
-      state.requests[idx].requestTypeId = raw;
-      state.requests[idx].requestTypeName = raw ? (REQUEST_TYPE_OPTION_MAP[raw] || state.requestTypeLabels[raw] || "") : "";
+      const code = normOptCode(raw);
+      state.requests[idx].requestTypeId = code;
+      state.requests[idx].requestTypeName = code
+        ? (state.requestTypeLabelOverrides[code] || state.requestTypeLabels[code] || DEFAULT_REQUEST_TYPE_MAP[code] || "")
+        : "";
     } else if (key === "newProcessStatusId") {
-      state.requests[idx].newProcessStatusId = raw;
-      state.requests[idx].newStatusLabel = raw ? (STATUS_OPTION_MAP[raw] || "") : "";
+      const code = normOptCode(raw);
+      state.requests[idx].newProcessStatusId = code;
+      state.requests[idx].newStatusLabel = code
+        ? (state.statusLabelOverrides[code] || DEFAULT_STATUS_MAP[code] || "")
+        : "";
     } else {
       state.requests[idx][key] = raw;
     }
@@ -460,6 +526,8 @@ _JS = r"""
       const res = await callTool("ilvg_validate_request_action", {
         mode: state.mode,
         requests: state.requests,
+        statusOptions: state.rawStatusOptions,
+        requestTypeOptions: state.rawRequestTypeOptions,
       });
       if (res && typeof res === "object") {
         state.validation = res;
@@ -492,12 +560,33 @@ _JS = r"""
     if (data.sdpBaseUrl) state.sdpBaseUrl = data.sdpBaseUrl;
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
+    if (data.statusOptions !== undefined) {
+      const sOpt = sanitizeOptions(data.statusOptions, null);
+      state.statusOptions = sOpt.selectable;
+      state.rawStatusOptions = Array.isArray(data.statusOptions) ? data.statusOptions : [];
+      state.statusLabelOverrides = Object.assign({}, sOpt.labelMap);
+    }
+    if (data.statusLabelOverrides && typeof data.statusLabelOverrides === "object") {
+      state.statusLabelOverrides = Object.assign({}, state.statusLabelOverrides, data.statusLabelOverrides);
+    }
+    if (data.requestTypeOptions !== undefined) {
+      const tOpt = sanitizeOptions(data.requestTypeOptions, BLOCKED_TYPE_CODES);
+      state.requestTypeOptions = tOpt.selectable;
+      state.rawRequestTypeOptions = Array.isArray(data.requestTypeOptions) ? data.requestTypeOptions : [];
+      state.requestTypeLabelOverrides = Object.assign({}, tOpt.labelMap);
+    }
+    if (data.requestTypeLabelOverrides && typeof data.requestTypeLabelOverrides === "object") {
+      state.requestTypeLabelOverrides = Object.assign({}, state.requestTypeLabelOverrides, data.requestTypeLabelOverrides);
+    }
     if (Array.isArray(data.requests)) {
       state.requests = data.requests.map((r) => {
         const copy = Object.assign({}, r);
         if (state.mode !== "mo_khoa_cong" && isCancelAction(copy)) {
+          const prevSt = normOptCode(copy.newProcessStatusId);
           copy.newProcessStatusId = "4";
-          copy.newStatusLabel = "Đã hủy";
+          if (prevSt !== "4") {
+            copy.newStatusLabel = "";
+          }
         }
         return copy;
       });
