@@ -68,13 +68,21 @@ _JS = r"""
     nguoi_phe_duyet: "Người phê duyệt (CBLĐ)",
     nguoi_uy_quyen: "Người được ủy quyền",
   };
-  const FORM_TYPE_LABELS = {
-    OFF: "Tắt / không đánh giá",
-    NV: "Nhân viên",
-    LD: "Lãnh đạo",
-    "360NF": "Đánh giá 360",
-  };
-  const FORM_TYPE_OPTIONS = ["OFF", "NV", "LD", "360NF"];
+  const DEFAULT_FORM_TYPE_OPTIONS = [
+    { code: "OFF", label: "Tắt / không đánh giá" },
+    { code: "NV", label: "Nhân viên" },
+    { code: "LD", label: "Lãnh đạo" },
+    { code: "360NF", label: "Đánh giá 360" },
+  ];
+  const DEFAULT_REVIEW_STREAMS = [
+    { code: "0NF", name: "0 Level" },
+    { code: "1NF", name: "1 Level" },
+    { code: "2NF", name: "2 Level" },
+    { code: "360NF", name: "Đánh giá 360" },
+    { code: "360NF_WEIGHT", name: "360 - Tỷ trọng" },
+  ];
+  const SUPPORTED_FORM_TYPES = new Set(["OFF", "NV", "LD", "360NF"]);
+  const SUPPORTED_STREAM_CODES = new Set(["0NF", "1NF", "2NF", "360NF", "360NF_WEIGHT"]);
 
   let state = {
     mode: "create_form",
@@ -85,13 +93,10 @@ _JS = r"""
     mailTargets: [],
     checkPhases: [],
     orgUnits: [],
-    reviewStreams: [
-      { code: "0NF", name: "0 Level" },
-      { code: "1NF", name: "1 Level" },
-      { code: "2NF", name: "2 Level" },
-      { code: "360NF", name: "Đánh giá 360" },
-      { code: "360NF_WEIGHT", name: "360 - Tỷ trọng" },
-    ],
+    reviewStreams: [],
+    formTypeOptions: [],
+    rawReviewStreams: [],
+    rawFormTypeOptions: [],
     warnings: [],
     current: {},
     form: {
@@ -180,17 +185,82 @@ _JS = r"""
     return list.map(formatOrgName).join(", ");
   }
 
+  function sanitizeCodeLabelList(raw, nameKey) {
+    const out = [];
+    if (!Array.isArray(raw)) return out;
+    const seen = new Set();
+    raw.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const code = String(item.code || "").trim();
+      const text = String(item[nameKey] || "").trim();
+      if (!code || !text || seen.has(code)) return;
+      seen.add(code);
+      const entry = { code };
+      entry[nameKey] = text;
+      out.push(entry);
+    });
+    return out;
+  }
+
+  function activeFormTypeOptions() {
+    return state.formTypeOptions.length ? state.formTypeOptions : DEFAULT_FORM_TYPE_OPTIONS;
+  }
+
+  function activeReviewStreams() {
+    return state.reviewStreams.length ? state.reviewStreams : DEFAULT_REVIEW_STREAMS;
+  }
+
   function getFormTypeLabel(code) {
     const c = String(code || "").trim();
-    if (FORM_TYPE_LABELS[c]) return FORM_TYPE_LABELS[c];
-    return c ? `Chưa có tên (ID ${c})` : "";
+    if (!c) return "";
+    const found = activeFormTypeOptions().find((o) => String(o.code) === c);
+    if (found) return found.label;
+    return `Chưa có tên (ID ${c})`;
   }
 
   function getStreamLabel(code) {
     const c = String(code || "").trim();
-    const found = state.reviewStreams.find((s) => String(s.code) === c);
-    if (found && String(found.name || "").trim()) return String(found.name).trim();
-    return c ? `Chưa có tên (ID ${c})` : "";
+    if (!c) return "";
+    const found = activeReviewStreams().find((s) => String(s.code) === c);
+    if (found) return found.name;
+    return `Chưa có tên (ID ${c})`;
+  }
+
+  function getSelectionErrors() {
+    const errs = [];
+    const f = state.form;
+    if (state.mode === "create_form") {
+      if (state.checkPhases.length && f.checkPhaseId) {
+        const okPhase = state.checkPhases.some((p) => String(p.id) === String(f.checkPhaseId));
+        if (!okPhase) errs.push(`Kỳ đánh giá (${formatNamed("", f.checkPhaseId)}): Không có trong danh sách.`);
+      }
+      const ftList = activeFormTypeOptions();
+      if (f.formType) {
+        const inFt = ftList.some((o) => String(o.code) === String(f.formType));
+        if (!inFt) errs.push(`Loại biểu mẫu (${getFormTypeLabel(f.formType)}): Không có trong danh sách.`);
+        else if (!SUPPORTED_FORM_TYPES.has(String(f.formType))) errs.push(`Loại biểu mẫu ${getFormTypeLabel(f.formType)}: Chưa hỗ trợ tạo trên thẻ.`);
+      }
+      const stList = activeReviewStreams();
+      if (f.reviewStreamCode) {
+        const inSt = stList.some((s) => String(s.code) === String(f.reviewStreamCode));
+        if (!inSt) errs.push(`Luồng đánh giá (${getStreamLabel(f.reviewStreamCode)}): Không có trong danh sách.`);
+        else if (!SUPPORTED_STREAM_CODES.has(String(f.reviewStreamCode))) errs.push(`Luồng đánh giá ${getStreamLabel(f.reviewStreamCode)}: Chưa hỗ trợ tạo trên thẻ.`);
+      }
+    }
+    if ((state.mode === "create_phase" || state.mode === "edit_phase" || state.mode === "create_form") && state.orgUnits.length) {
+      const validIds = new Set(state.orgUnits.map((o) => String(o.organization_id)));
+      const missing = (f.orgIds || []).map(String).filter((id) => id && !validIds.has(id));
+      missing.forEach((id) => errs.push(`Đơn vị (${formatOrgName(id)}): Không có trong danh sách.`));
+    }
+    return errs;
+  }
+
+  function isUnsupportedCreateFormSelection() {
+    if (state.mode !== "create_form") return false;
+    const f = state.form;
+    const ftUnknown = Boolean(f.formType) && !SUPPORTED_FORM_TYPES.has(String(f.formType));
+    const stUnknown = Boolean(f.reviewStreamCode) && !SUPPORTED_STREAM_CODES.has(String(f.reviewStreamCode));
+    return ftUnknown || stUnknown;
   }
 
   function getPhaseLabel(phaseId) {
@@ -229,17 +299,23 @@ _JS = r"""
     if (Array.isArray(state.warnings) && state.warnings.length) {
       parts.push(`<div class="banner banner-warn">${state.warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
-    if (state.lastValidation) {
-      if (state.lastValidation.errors && state.lastValidation.errors.length) {
-        state.lastValidation.errors.forEach((e) => iconErrs.push(e));
-        parts.push(`<div class="banner banner-err"><strong>Chưa hợp lệ:</strong>${state.lastValidation.errors.map((e) => `<div>• ${esc(e)}</div>`).join("")}</div>`);
-      }
-      if (state.lastValidation.warnings && state.lastValidation.warnings.length) {
-        parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${state.lastValidation.warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
-      }
+    const selErrs = getSelectionErrors();
+    const valErrs = (state.lastValidation && state.lastValidation.errors) || [];
+    const mergedErrs = [];
+    selErrs.forEach((e) => { if (!mergedErrs.includes(e)) mergedErrs.push(e); });
+    valErrs.forEach((e) => { if (!mergedErrs.includes(e)) mergedErrs.push(e); });
+    if (mergedErrs.length) {
+      mergedErrs.forEach((e) => iconErrs.push(e));
+      parts.push(`<div class="banner banner-err"><strong>Chưa hợp lệ:</strong>${mergedErrs.map((e) => `<div>• ${esc(e)}</div>`).join("")}</div>`);
+    }
+    if (state.lastValidation && state.lastValidation.warnings && state.lastValidation.warnings.length) {
+      parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${state.lastValidation.warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
     setErrors(iconErrs);
     document.getElementById("rb-alerts").innerHTML = parts.join("");
+    if (selErrs.length && !state.submitted && !state.sending) {
+      document.getElementById("rb-confirm").disabled = true;
+    }
   }
 
   function renderOrgSelector(dis) {
@@ -247,13 +323,22 @@ _JS = r"""
       const names = formatOrgList(state.form.orgIds);
       return `<div class="muted" style="font-size:12px">${names ? esc(names) : "Chưa có danh sách đơn vị để chọn."}</div>`;
     }
+    const validIds = new Set(state.orgUnits.map((o) => String(o.organization_id)));
     const sel = new Set((state.form.orgIds || []).map(String));
-    return `<div class="org-chips">${state.orgUnits.map((o) => {
+    const chips = state.orgUnits.map((o) => {
       const id = String(o.organization_id);
       const label = formatNamed(o.organization_name, id);
       const act = sel.has(id);
       return `<button type="button" class="org-chip ${act ? "active" : ""}" data-org="${esc(id)}" ${dis || ""}>${act ? "✓ " : ""}${esc(label)}</button>`;
-    }).join("")}</div>`;
+    });
+    const missing = Array.from(sel).filter((id) => id && !validIds.has(id));
+    missing.forEach((id) => {
+      chips.push(`<button type="button" class="org-chip" data-org="${esc(id)}" style="border-color:var(--err-fg);color:var(--err-fg)" ${dis || ""}>× ${esc(formatOrgName(id))} — Không có trong danh sách</button>`);
+    });
+    const errNote = missing.length
+      ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Có đơn vị Không có trong danh sách. Bấm vào để bỏ.</div>`
+      : "";
+    return `<div class="org-chips">${chips.join("")}</div>${errNote}`;
   }
 
   function renderDiffRow(label, currentStr, newCompareStr, inputHtml, extraNote) {
@@ -408,28 +493,45 @@ _JS = r"""
     }
 
     // create_form
+    const ftList = activeFormTypeOptions();
+    const stList = activeReviewStreams();
+    const phaseMissing = Boolean(f.checkPhaseId) && state.checkPhases.length > 0 && !state.checkPhases.some((p) => String(p.id) === String(f.checkPhaseId));
+    const ftMissing = Boolean(f.formType) && !ftList.some((o) => String(o.code) === String(f.formType));
+    const stMissing = Boolean(f.reviewStreamCode) && !stList.some((s) => String(s.code) === String(f.reviewStreamCode));
+    const ftUnsupported = Boolean(f.formType) && !ftMissing && !SUPPORTED_FORM_TYPES.has(String(f.formType));
+    const stUnsupported = Boolean(f.reviewStreamCode) && !stMissing && !SUPPORTED_STREAM_CODES.has(String(f.reviewStreamCode));
+
     const phaseOpts = state.checkPhases.map((p) => {
       const pName = formatNamed(p.name, p.id);
       const sd = isoToDisplayDate(p.startDate);
       const ed = isoToDisplayDate(p.endDate);
       const range = (sd || ed) ? ` (${sd || "-"} → ${ed || "-"})` : "";
       return `<option value="${esc(p.id)}" ${String(f.checkPhaseId) === String(p.id) ? "selected" : ""}>${esc(pName + range)}</option>`;
-    }).join("");
-    const streamOpts = state.reviewStreams.map((s) =>
-      `<option value="${esc(s.code)}" ${f.reviewStreamCode === s.code ? "selected" : ""}>${esc(formatNamed(s.name, s.code))}</option>`
+    }).join("") + (phaseMissing
+      ? `<option value="${esc(f.checkPhaseId)}" selected>${esc(getPhaseLabel(f.checkPhaseId))} — Không có trong danh sách</option>`
+      : "");
+    const streamOpts = stList.map((s) =>
+      `<option value="${esc(s.code)}" ${String(f.reviewStreamCode) === String(s.code) ? "selected" : ""}>${esc(formatNamed(s.name, s.code))}</option>`
     ).join("");
-    const ftOpts = FORM_TYPE_OPTIONS.map((code) =>
-      `<option value="${esc(code)}" ${f.formType === code ? "selected" : ""}>${esc(getFormTypeLabel(code))}</option>`
+    const ftOpts = ftList.map((o) =>
+      `<option value="${esc(o.code)}" ${String(f.formType) === String(o.code) ? "selected" : ""}>${esc(o.label)}</option>`
     ).join("");
-    const extraFtOpt = !FORM_TYPE_OPTIONS.includes(f.formType) && f.formType
-      ? `<option value="${esc(f.formType)}" selected>${esc(getFormTypeLabel(f.formType))}</option>`
+    const extraFtOpt = ftMissing
+      ? `<option value="${esc(f.formType)}" selected>${esc(getFormTypeLabel(f.formType))} — Không có trong danh sách</option>`
       : "";
-    const extraStreamOpt = !state.reviewStreams.some((s) => String(s.code) === String(f.reviewStreamCode)) && f.reviewStreamCode
-      ? `<option value="${esc(f.reviewStreamCode)}" selected>${esc(getStreamLabel(f.reviewStreamCode))}</option>`
+    const extraStreamOpt = stMissing
+      ? `<option value="${esc(f.reviewStreamCode)}" selected>${esc(getStreamLabel(f.reviewStreamCode))} — Không có trong danh sách</option>`
       : "";
 
     let configHtml = "";
-    if (f.formType === "OFF") {
+    if (ftUnsupported || stUnsupported) {
+      const badNames = [];
+      if (ftUnsupported) badNames.push(getFormTypeLabel(f.formType));
+      if (stUnsupported) badNames.push(getStreamLabel(f.reviewStreamCode));
+      configHtml = `<div class="banner banner-err" style="margin-top:8px"><strong>Chưa hỗ trợ tạo trên thẻ:</strong> ${esc(badNames.join(", "))}. Không tự sinh cấu hình.</div>`;
+    } else if (ftMissing || stMissing) {
+      configHtml = `<div class="banner banner-err" style="margin-top:8px"><strong>Không có trong danh sách:</strong> vui lòng chọn lại loại biểu mẫu / luồng đánh giá hợp lệ.</div>`;
+    } else if (f.formType === "OFF") {
       configHtml = `<div class="banner banner-info" style="margin-top:8px">Loại Tắt / không đánh giá không cần cấu hình đầu mục hay thang điểm.</div>`;
     } else if (f.formType === "360NF" && f.reviewStreamCode === "360NF") {
       configHtml = `<div class="group-card">
@@ -502,7 +604,8 @@ _JS = r"""
     }
 
     const phaseFieldHtml = state.checkPhases.length
-      ? `<select class="select rb-inp" data-key="checkPhaseId" ${dis}><option value="">-- Chọn kỳ --</option>${phaseOpts}</select>`
+      ? `<select class="select rb-inp" data-key="checkPhaseId" ${phaseMissing ? 'style="border-color:var(--err-fg)"' : ""} ${dis}><option value="" ${!f.checkPhaseId ? "selected" : ""}>-- Chọn kỳ --</option>${phaseOpts}</select>` +
+        (phaseMissing ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Không có trong danh sách</div>` : "")
       : `<div class="qm-to">${esc(getPhaseLabel(f.checkPhaseId) || "Chưa có kỳ đánh giá")}</div>`;
 
     area.innerHTML = `<div class="card">
@@ -510,10 +613,12 @@ _JS = r"""
         <div class="field"><label>Tên biểu mẫu</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Biểu mẫu 360 KPI Q1/2027" ${dis} /></div>
         <div class="field"><label>Kỳ đánh giá</label>${phaseFieldHtml}</div>
         <div class="field"><label>Loại biểu mẫu</label>
-          <select class="select" id="f-formtype" ${dis}>${ftOpts}${extraFtOpt}</select>
+          <select class="select" id="f-formtype" ${(ftMissing || ftUnsupported) ? 'style="border-color:var(--err-fg)"' : ""} ${dis}><option value="" ${!f.formType ? "selected" : ""}>-- Chọn loại biểu mẫu --</option>${ftOpts}${extraFtOpt}</select>
+          ${ftMissing ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Không có trong danh sách</div>` : (ftUnsupported ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Chưa hỗ trợ tạo trên thẻ</div>` : "")}
         </div>
         <div class="field"><label>Luồng đánh giá</label>
-          <select class="select" id="f-stream" ${dis}>${streamOpts}${extraStreamOpt}</select>
+          <select class="select" id="f-stream" ${(stMissing || stUnsupported) ? 'style="border-color:var(--err-fg)"' : ""} ${dis}><option value="" ${!f.reviewStreamCode ? "selected" : ""}>-- Chọn luồng đánh giá --</option>${streamOpts}${extraStreamOpt}</select>
+          ${stMissing ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Không có trong danh sách</div>` : (stUnsupported ? `<div style="font-size:11px;color:var(--err-fg);margin-top:3px">Chưa hỗ trợ tạo trên thẻ</div>` : "")}
         </div>
         <div class="field"><label>Năm</label><input type="text" class="input rb-inp" data-key="year" value="${esc(f.year)}" placeholder="vd: 2027" ${dis} /></div>
         <div class="field"><label>Thời gian (bắt đầu → kết thúc)</label>
@@ -529,9 +634,9 @@ _JS = r"""
 
     bindCommonInputs();
     const ft = document.getElementById("f-formtype");
-    if (ft) ft.addEventListener("change", (ev) => { f.formType = ev.target.value; invalidatePreview(); renderForm(); });
+    if (ft) ft.addEventListener("change", (ev) => { f.formType = ev.target.value; invalidatePreview(); renderAlerts(); renderForm(); });
     const fs = document.getElementById("f-stream");
-    if (fs) fs.addEventListener("change", (ev) => { f.reviewStreamCode = ev.target.value; invalidatePreview(); renderForm(); });
+    if (fs) fs.addEventListener("change", (ev) => { f.reviewStreamCode = ev.target.value; invalidatePreview(); renderAlerts(); renderForm(); });
 
     const addSimple = document.getElementById("rb-add-simple");
     if (addSimple) addSimple.addEventListener("click", () => {
@@ -610,6 +715,7 @@ _JS = r"""
       if (set.has(id)) set.delete(id); else set.add(id);
       state.form.orgIds = Array.from(set);
       invalidatePreview();
+      renderAlerts();
       renderForm();
     }));
   }
@@ -666,12 +772,17 @@ _JS = r"""
       quarterEndDate: String(f.quarterEndDate || "").trim(),
       phaseStartDate: phase ? phase.startDate : "",
       phaseEndDate: phase ? phase.endDate : "",
+      checkPhases: state.checkPhases,
+      orgUnits: state.orgUnits,
+      reviewStreams: state.rawReviewStreams,
+      formTypeOptions: state.rawFormTypeOptions,
     });
     try {
       const res = await callTool("ilvg_build_form_config", payload);
       state.lastValidation = res;
+      const selErrs = getSelectionErrors();
       renderAlerts();
-      if (res && res.valid) {
+      if (res && res.valid && !selErrs.length && !isUnsupportedCreateFormSelection()) {
         const lines = buildFriendlyPreviewLines(res.summaryLines)
           .map((l) => `<div>• ${esc(l)}</div>`)
           .join("");
@@ -708,9 +819,18 @@ _JS = r"""
     if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
     if (Array.isArray(data.checkPhases)) state.checkPhases = data.checkPhases;
     if (Array.isArray(data.orgUnits)) state.orgUnits = data.orgUnits;
-    if (Array.isArray(data.reviewStreams) && data.reviewStreams.length) state.reviewStreams = data.reviewStreams;
+    if (Array.isArray(data.reviewStreams)) {
+      state.rawReviewStreams = data.reviewStreams;
+      state.reviewStreams = sanitizeCodeLabelList(data.reviewStreams, "name");
+    }
+    if (Array.isArray(data.formTypeOptions)) {
+      state.rawFormTypeOptions = data.formTypeOptions;
+      state.formTypeOptions = sanitizeCodeLabelList(data.formTypeOptions, "label");
+    }
     if (Array.isArray(data.warnings)) state.warnings = data.warnings;
     if (data.current && typeof data.current === "object") state.current = Object.assign({}, data.current);
+    const hasPrefillFt = Boolean(data.prefill && Object.prototype.hasOwnProperty.call(data.prefill, "formType"));
+    const hasPrefillStream = Boolean(data.prefill && Object.prototype.hasOwnProperty.call(data.prefill, "reviewStreamCode"));
     if (data.prefill && typeof data.prefill === "object") {
       const merged = Object.assign({}, state.form, data.prefill);
       if (typeof merged.orgIds === "string") {
@@ -718,6 +838,13 @@ _JS = r"""
       }
       if (merged.year !== undefined) merged.year = String(merged.year);
       state.form = merged;
+    }
+    // Never leave a stale default code selected if agent sent a custom list that omits it
+    if (!hasPrefillFt && state.formTypeOptions.length && !state.formTypeOptions.some((o) => String(o.code) === String(state.form.formType))) {
+      state.form.formType = "";
+    }
+    if (!hasPrefillStream && state.reviewStreams.length && !state.reviewStreams.some((s) => String(s.code) === String(state.form.reviewStreamCode))) {
+      state.form.reviewStreamCode = "";
     }
     state.lastValidation = null;
     state.submitted = false;
@@ -744,7 +871,14 @@ _JS = r"""
   document.getElementById("rb-check").addEventListener("click", validateAndPreview);
 
   document.getElementById("rb-confirm").addEventListener("click", async () => {
-    if (state.submitted || state.sending || !state.lastValidation || !state.lastValidation.valid) return;
+    if (
+      state.submitted ||
+      state.sending ||
+      !state.lastValidation ||
+      !state.lastValidation.valid ||
+      getSelectionErrors().length > 0 ||
+      isUnsupportedCreateFormSelection()
+    ) return;
     state.sending = true;
     document.getElementById("rb-confirm").disabled = true;
     document.getElementById("rb-check").disabled = true;
