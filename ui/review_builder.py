@@ -24,6 +24,27 @@ _CSS = """
 .org-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .weight-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-weight: 600; }
 .diff-changed { background: var(--accent-soft) !important; }
+.rb-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.rb-form-grid .field,
+.grid-3 .field { min-width: 0; }
+.rb-form-grid .input,
+.rb-form-grid .select,
+.grid-3 .input,
+.sub-row .input { width: 100%; min-width: 0; }
+.rb-date-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.rb-date-sep { color: var(--text-muted); font-size: 12px; user-select: none; }
+@media (max-width: 600px) {
+  .rb-form-grid { grid-template-columns: 1fr; }
+}
 """
 
 _BODY = """
@@ -474,7 +495,7 @@ _JS = r"""
 
     if (state.mode === "create_phase") {
       area.innerHTML = `<div class="card">
-        <div class="grid-2">
+        <div class="rb-form-grid">
           <div class="field"><label>Tên kỳ đánh giá</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Kỳ đánh giá Q1/2027" ${dis} /></div>
           <div class="field"><label>Đánh giá theo quý?</label>
             <select class="select" id="f-quarterly" ${dis}>
@@ -611,7 +632,7 @@ _JS = r"""
       : `<div class="qm-to">${esc(getPhaseLabel(f.checkPhaseId) || "Chưa có kỳ đánh giá")}</div>`;
 
     area.innerHTML = `<div class="card">
-      <div class="grid-2">
+      <div class="rb-form-grid">
         <div class="field"><label>Tên biểu mẫu</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Biểu mẫu 360 KPI Q1/2027" ${dis} /></div>
         <div class="field"><label>Kỳ đánh giá</label>${phaseFieldHtml}</div>
         <div class="field"><label>Loại biểu mẫu</label>
@@ -624,9 +645,10 @@ _JS = r"""
         </div>
         <div class="field"><label>Năm</label><input type="text" class="input rb-inp" data-key="year" value="${esc(f.year)}" placeholder="vd: 2027" ${dis} /></div>
         <div class="field"><label>Thời gian (bắt đầu → kết thúc)</label>
-          <div style="display:flex;gap:6px">
-            <input type="text" class="input rb-date" data-key="startDate" value="${esc(isoToDisplayDate(f.startDate))}" placeholder="dd/MM/yyyy" style="flex:1" ${dis} />
-            <input type="text" class="input rb-date" data-key="endDate" value="${esc(isoToDisplayDate(f.endDate))}" placeholder="dd/MM/yyyy" style="flex:1" ${dis} />
+          <div class="rb-date-pair">
+            <input type="text" class="input rb-date" data-key="startDate" value="${esc(isoToDisplayDate(f.startDate))}" placeholder="dd/MM/yyyy" ${dis} />
+            <span class="rb-date-sep" aria-hidden="true">→</span>
+            <input type="text" class="input rb-date" data-key="endDate" value="${esc(isoToDisplayDate(f.endDate))}" placeholder="dd/MM/yyyy" ${dis} />
           </div>
         </div>
       </div>
