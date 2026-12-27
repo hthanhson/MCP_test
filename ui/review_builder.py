@@ -104,8 +104,8 @@ _JS = r"""
       name: "",
       description: "",
       checkPhaseId: "",
-      formType: "360NF",
-      reviewStreamCode: "360NF_WEIGHT",
+      formType: "",
+      reviewStreamCode: "",
       year: String(new Date().getFullYear()),
       startDate: "",
       endDate: "",
@@ -531,6 +531,8 @@ _JS = r"""
       configHtml = `<div class="banner banner-err" style="margin-top:8px"><strong>Chưa hỗ trợ tạo trên thẻ:</strong> ${esc(badNames.join(", "))}. Không tự sinh cấu hình.</div>`;
     } else if (ftMissing || stMissing) {
       configHtml = `<div class="banner banner-err" style="margin-top:8px"><strong>Không có trong danh sách:</strong> vui lòng chọn lại loại biểu mẫu / luồng đánh giá hợp lệ.</div>`;
+    } else if (!f.formType || !f.reviewStreamCode) {
+      configHtml = `<div class="banner banner-info" style="margin-top:8px">Chọn loại biểu mẫu và luồng đánh giá để tiếp tục cấu hình.</div>`;
     } else if (f.formType === "OFF") {
       configHtml = `<div class="banner banner-info" style="margin-top:8px">Loại Tắt / không đánh giá không cần cấu hình đầu mục hay thang điểm.</div>`;
     } else if (f.formType === "360NF" && f.reviewStreamCode === "360NF") {
@@ -782,7 +784,7 @@ _JS = r"""
       state.lastValidation = res;
       const selErrs = getSelectionErrors();
       renderAlerts();
-      if (res && res.valid && !selErrs.length && !isUnsupportedCreateFormSelection()) {
+      if (res && res.valid && !selErrs.length && !isUnsupportedCreateFormSelection() && (state.mode !== "create_form" || (f.formType && f.reviewStreamCode))) {
         const lines = buildFriendlyPreviewLines(res.summaryLines)
           .map((l) => `<div>• ${esc(l)}</div>`)
           .join("");
@@ -829,8 +831,18 @@ _JS = r"""
     }
     if (Array.isArray(data.warnings)) state.warnings = data.warnings;
     if (data.current && typeof data.current === "object") state.current = Object.assign({}, data.current);
-    const hasPrefillFt = Boolean(data.prefill && Object.prototype.hasOwnProperty.call(data.prefill, "formType"));
-    const hasPrefillStream = Boolean(data.prefill && Object.prototype.hasOwnProperty.call(data.prefill, "reviewStreamCode"));
+    const hasPrefillFt = Boolean(
+      data.prefill &&
+      data.prefill.formType !== undefined &&
+      data.prefill.formType !== null &&
+      String(data.prefill.formType).trim() !== ""
+    );
+    const hasPrefillStream = Boolean(
+      data.prefill &&
+      data.prefill.reviewStreamCode !== undefined &&
+      data.prefill.reviewStreamCode !== null &&
+      String(data.prefill.reviewStreamCode).trim() !== ""
+    );
     if (data.prefill && typeof data.prefill === "object") {
       const merged = Object.assign({}, state.form, data.prefill);
       if (typeof merged.orgIds === "string") {
@@ -839,13 +851,9 @@ _JS = r"""
       if (merged.year !== undefined) merged.year = String(merged.year);
       state.form = merged;
     }
-    // Never leave a stale default code selected if agent sent a custom list that omits it
-    if (!hasPrefillFt && state.formTypeOptions.length && !state.formTypeOptions.some((o) => String(o.code) === String(state.form.formType))) {
-      state.form.formType = "";
-    }
-    if (!hasPrefillStream && state.reviewStreams.length && !state.reviewStreams.some((s) => String(s.code) === String(state.form.reviewStreamCode))) {
-      state.form.reviewStreamCode = "";
-    }
+    // Never auto-select 360NF / 360NF_WEIGHT when agent did not send them
+    if (!hasPrefillFt) state.form.formType = "";
+    if (!hasPrefillStream) state.form.reviewStreamCode = "";
     state.lastValidation = null;
     state.submitted = false;
     state.sending = false;
@@ -877,7 +885,8 @@ _JS = r"""
       !state.lastValidation ||
       !state.lastValidation.valid ||
       getSelectionErrors().length > 0 ||
-      isUnsupportedCreateFormSelection()
+      isUnsupportedCreateFormSelection() ||
+      (state.mode === "create_form" && (!state.form.formType || !state.form.reviewStreamCode))
     ) return;
     state.sending = true;
     document.getElementById("rb-confirm").disabled = true;

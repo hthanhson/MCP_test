@@ -653,6 +653,11 @@ def test_request_action_and_review_builder_business_ui():
     assert "Chưa hỗ trợ tạo trên thẻ" in rb_app_js
     assert "formTypeOptions: state.rawFormTypeOptions" in rb_app_js
     assert "reviewStreams: state.rawReviewStreams" in rb_app_js
+    assert 'formType: ""' in rb_app_js
+    assert 'reviewStreamCode: ""' in rb_app_js
+    assert "if (!hasPrefillFt) state.form.formType = \"\";" in rb_app_js
+    assert "if (!hasPrefillStream) state.form.reviewStreamCode = \"\";" in rb_app_js
+    assert "Chọn loại biểu mẫu và luồng đánh giá để tiếp tục cấu hình." in rb_app_js
 
     # Verify ilvg_review_builder keeps only agent-sent reviewStreams & formTypeOptions (no mixing)
     _, rb_dyn, _ = _rpc(
