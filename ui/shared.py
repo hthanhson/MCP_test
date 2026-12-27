@@ -899,10 +899,6 @@ SHARED_JS = (
     }
 
     const selectedCodes = Array.isArray(opts.selectedCodes) ? opts.selectedCodes.map(normTicketCode).filter(Boolean) : [];
-    const rawRes = Array.isArray(opts.resolutions) ? opts.resolutions : [];
-    const resolutions = rawRes
-      .filter((r) => r && r.ticketCode)
-      .map((r) => ({ ticketCode: normTicketCode(r.ticketCode), resolution: sanitizeDelims(r.resolution || "") }));
     const selLine = selectedCodes.length
       ? `Giữ lựa chọn trên màn, chưa đóng ticket: ${selectedCodes.map((c) => "#" + c).join(", ")}.`
       : "Giữ lựa chọn trên màn, chưa đóng ticket: không có.";
@@ -913,12 +909,6 @@ SHARED_JS = (
       ">>>",
       selLine,
     ];
-    resolutions.forEach((r) => {
-      lines.push(`Kết quả xử lý đã sửa của #${r.ticketCode}:`);
-      lines.push("<<<");
-      lines.push(r.resolution);
-      lines.push(">>>");
-    });
     return {
       text: lines.join("\n"),
       context: {
@@ -930,7 +920,7 @@ SHARED_JS = (
         subject: cleanSubj,
         body: cleanBody,
         selectedCodes,
-        resolutions,
+        resolutions: [],
       },
     };
   }

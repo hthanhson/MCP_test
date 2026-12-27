@@ -530,11 +530,16 @@ def test_close_ticket_rules_and_fallbacks():
     assert ">Xử lý<" in html
     assert ">Thao tác<" in html
     assert ">Mail<" not in html
+    assert "Kết quả xử lý" not in html
+    assert "ct-edit-btn" not in html
+    assert "ct-edit-ta" not in html
+    assert "ct-col-res" not in html
     assert "ct-col-act" in html
-    assert '<div class="act-group">${editHtml}${mailHtml}</div>' in html
-    assert "act-spacer" in html
+    assert '<div class="act-group">${mailHtml}</div>' in html
+    assert 'colspan="6"' in html
+    assert "resolutions: []" in html
+    assert "Kết quả xử lý đã sửa của" not in html
     assert "trong cuộc chat này" in html
-    assert "Đã có trên ticket" in html
     assert "từ màn đóng ticket" in html
     assert "Giữ lựa chọn trên màn, chưa đóng ticket:" in html
     assert "Đồng ý đóng các ticket:" in html
@@ -546,13 +551,73 @@ def test_close_ticket_rules_and_fallbacks():
     assert "t.mailSent" not in html
     assert "@media (max-width: 719px)" in html
 
-    # Confirm ilvg_ticket_queue's own script calls sendQuickMail without close-ticket source tag
+    # inputSchema must still retain optional resolution & currentResolution for old agents
+    assert "resolution" in item_props
+    assert "currentResolution" in item_props
+
+    # Confirm ilvg_ticket_queue popup dropped resolution input & message block while keeping mail checkbox
     import re as _re
     _, tq_rr, _ = _rpc("resources/read", {"uri": UI_URIS["ticket_queue"]})
     tq_html = tq_rr["result"]["contents"][0]["text"]
     tq_app_js = _re.findall(r"<script>(.*?)</script>", tq_html, flags=_re.S)[1]
     assert "ilvg_close_ticket" not in tq_app_js
     assert "sendQuickMail(code, draft)" in tq_app_js
+    assert "popc-res" not in tq_app_js
+    assert "popc-mail" in tq_app_js
+    assert 'resolution: ""' in tq_app_js
+    assert "Kết quả xử lý:" not in tq_app_js
+
+
+def test_request_action_and_review_builder_business_ui():
+    import re as _re
+    _, ra_rr, _ = _rpc("resources/read", {"uri": UI_URIS["request_action"]})
+    ra_html = ra_rr["result"]["contents"][0]["text"]
+    ra_app_js = _re.findall(r"<script>(.*?)</script>", ra_html, flags=_re.S)[1]
+    # Exact 7 standard request type dropdown labels + placeholder
+    for lbl in (
+        "Đăng ký nghỉ",
+        "Công tác / đào tạo",
+        "Thay đổi phân ca",
+        "Sửa giờ vào - ra",
+        "Nghỉ việc / chấm dứt HĐLĐ",
+        "Làm thêm giờ (OT)",
+        "Thay ảnh đại diện",
+        "Chọn loại đơn",
+        "Đã hủy",
+        "Không thành công",
+        "Chưa rõ trạng thái",
+        "dd/MM/yyyy",
+        "HH:mm",
+    ):
+        assert lbl in ra_app_js, f"Missing label in request_action: {lbl}"
+    # Column headers must drop (mã), (YYYYMMDD), (HHMMSS)
+    assert "<th>Loại đơn</th>" in ra_html
+    assert "<th>Ngày mới</th>" in ra_html
+    assert "<th>Giờ mới</th>" in ra_html
+    assert "(mã)" not in ra_html
+    assert "(YYYYMMDD)" not in ra_html
+    assert "(HHMMSS)" not in ra_html
+    # ui/message must use labels, not raw requestTypeId/newProcessStatusId
+    assert "loại ${getRequestTypeLabel(r)}, trạng thái ${getStatusLabel(r)}" in ra_app_js
+
+    _, rb_rr, _ = _rpc("resources/read", {"uri": UI_URIS["review_builder"]})
+    rb_html = rb_rr["result"]["contents"][0]["text"]
+    rb_app_js = _re.findall(r"<script>(.*?)</script>", rb_html, flags=_re.S)[1]
+    for lbl in (
+        "Tắt / không đánh giá",
+        "Nhân viên",
+        "Lãnh đạo",
+        "Đánh giá 360",
+        "Chưa có tên (ID ${code})",
+        "dd/MM/yyyy",
+    ):
+        assert lbl in rb_app_js, f"Missing label in review_builder: {lbl}"
+    assert "(yyyy-MM-dd)" not in rb_html
+    assert "(orgIds)" not in rb_html
+    assert "(uid)" not in rb_html
+    assert 'data-key="id"' not in rb_html
+    assert "Thang điểm 360NF" not in rb_html
+    assert "trạng thái ${statusLabel(f.status)}" in rb_app_js
 
 
 def test_live_http_server_and_api_key_auth():

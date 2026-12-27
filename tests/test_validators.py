@@ -29,6 +29,76 @@ def test_validate_request_action_blocks_forbidden_types():
     assert "gửi mail cho requester" in res["errors"][1]
     assert "ghi note" not in res["errors"][0].lower()
     assert "ghi note" not in res["errors"][1].lower()
+    # Error messages must use names, not numeric type codes
+    assert "loại 1 " not in res["errors"][0]
+    assert "loại 25 " not in res["errors"][1]
+    assert "loại 20 " not in res["errors"][2]
+
+
+def test_business_labels_and_dd_mm_yyyy_errors():
+    bad = validate_request_action(
+        {
+            "mode": "cap_nhat_yeu_cau",
+            "requests": [
+                {
+                    "requestId": "19330129.1",
+                    "requestTypeId": "2",
+                    "action": "Hủy",
+                    "newProcessStatusId": "4",
+                    "startDate": "20261332",
+                    "startTime": "259900",
+                }
+            ],
+        }
+    )
+    assert bad["valid"] is False
+    assert any("dd/MM/yyyy" in e and "32/13/2026" in e for e in bad["errors"])
+    assert any("HH:mm" in e and "25:99" in e for e in bad["errors"])
+    assert all("YYYYMMDD" not in e and "HHMMSS" not in e for e in bad["errors"])
+    assert bad["rows"][0]["requestTypeId"] == 2
+    assert bad["rows"][0]["newProcessStatusId"] == 4
+
+    bad_form = build_form_config(
+        {
+            "mode": "create_form",
+            "name": "BM",
+            "checkPhaseId": "10",
+            "formType": "BAD",
+            "reviewStreamCode": "BAD_STREAM",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-31",
+            "orgIds": "45002501",
+        }
+    )
+    assert any("Tắt / không đánh giá" in e and "360NF" not in e for e in bad_form["errors"])
+    assert any("360 - Tỷ trọng" in e and "360NF_WEIGHT" not in e for e in bad_form["errors"])
+
+    sw = build_form_config(
+        {
+            "mode": "switch_pool",
+            "poolId": "102",
+            "poolName": "Pool KPI CNTT",
+            "employeeId": "VG01",
+            "employeeName": "Nguyễn A",
+            "role": "nguoi_danh_gia",
+            "newPersonId": "VG02",
+            "newPersonName": "Trần B",
+        }
+    )
+    assert sw["valid"] is True
+    assert "Pool: Pool KPI CNTT" in sw["summaryLines"]
+    assert "Vai trò: Người đánh giá (QLTT)" in sw["summaryLines"]
+    assert not any("nguoi_danh_gia" in line for line in sw["summaryLines"])
+
+    sw_no_name = build_form_config(
+        {
+            "mode": "switch_pool",
+            "poolId": "102",
+            "employeeId": "VG01",
+            "role": "nguoi_uy_quyen",
+        }
+    )
+    assert "Pool: Chưa có tên (ID 102)" in sw_no_name["summaryLines"]
 
 
 def test_validate_request_action_valid_and_unknown_type():

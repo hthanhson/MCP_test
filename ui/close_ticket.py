@@ -1,17 +1,16 @@
-"""ui://ilvg/close-ticket.html — Batch & Single Ticket Close (7 columns, Mail popover, Resolution edit & Result view)."""
+"""ui://ilvg/close-ticket.html — Batch & Single Ticket Close (6 columns, Mail popover & Result view)."""
 
 from .shared import build_mcp_app_html
 
 _CSS = """
-.ct-table { width: 100%; table-layout: fixed; min-width: 672px; }
+.ct-table { width: 100%; table-layout: fixed; min-width: 560px; }
 .ct-table th, .ct-table td { vertical-align: middle; }
 .ct-col-chk { width: 34px; text-align: center; padding-left: 5px; padding-right: 4px; }
 .ct-col-code { width: 76px; }
-.ct-col-desc { width: auto; min-width: 140px; }
-.ct-col-ticket-st { width: 112px; text-align: center; }
-.ct-col-proc { width: 144px; }
-.ct-col-res { width: 24%; min-width: 160px; }
-.ct-col-act { width: 84px; text-align: center; padding-left: 4px; padding-right: 6px; white-space: nowrap; }
+.ct-col-desc { width: auto; min-width: 160px; }
+.ct-col-ticket-st { width: 118px; text-align: center; }
+.ct-col-proc { width: 180px; }
+.ct-col-act { width: 64px; text-align: center; padding-left: 4px; padding-right: 6px; white-space: nowrap; }
 .ct-table thead th.ct-col-chk,
 .ct-table thead th.ct-col-ticket-st,
 .ct-table thead th.ct-col-act { text-align: center; }
@@ -27,14 +26,7 @@ _CSS = """
 .st-detail.warn { color: var(--warn-fg); }
 .proc-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .proc-detail { font-size: 11.5px; color: var(--text-muted); word-break: break-word; }
-.res-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.res-text { font-size: 12.5px; color: var(--text); white-space: pre-wrap; word-break: break-word; flex: 1; }
-.res-text.muted-italic { color: var(--text-muted); font-style: italic; }
-.res-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
 .res-warn { font-size: 11.5px; color: var(--warn-fg); word-break: break-word; }
-.res-edit-box { display: flex; flex-direction: column; gap: 6px; }
-.res-edit-box textarea { width: 100%; min-height: 62px; resize: vertical; }
-.res-edit-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
 .row-locked { opacity: 0.84; }
 .ct-mail-btn {
   min-width: 32px;
@@ -84,14 +76,6 @@ _CSS = """
   cursor: pointer;
 }
 .ct-mail-opt.disabled { opacity: 0.55; cursor: not-allowed; }
-.ct-edit-btn {
-  min-width: 32px;
-  min-height: 32px;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-}
-.ct-edit-btn svg { width: 17px; height: 17px; }
 @media (max-width: 719px) {
   .ct-sub-desc, .ct-sub-req { display: none; }
 }
@@ -127,12 +111,11 @@ _BODY = """
         <th class="ct-col-desc">Tiêu đề &amp; Mô tả</th>
         <th class="ct-col-ticket-st">Trạng thái ticket</th>
         <th class="ct-col-proc">Xử lý</th>
-        <th class="ct-col-res">Kết quả xử lý</th>
         <th class="ct-col-act">Thao tác</th>
       </tr>
     </thead>
     <tbody id="ct-tbody">
-      <tr><td colspan="7" class="empty">Chưa có ticket nào để đóng.</td></tr>
+      <tr><td colspan="6" class="empty">Chưa có ticket nào để đóng.</td></tr>
     </tbody>
   </table>
 </div>
@@ -164,7 +147,6 @@ _JS = r"""
     normTicketCode,
     ICONS,
     DEFAULT_MAIL_BODY,
-    sanitizeDelims,
     renderMailFormHtml,
     bindMailForm,
     sendQuickMail,
@@ -200,9 +182,6 @@ _JS = r"""
     maxSelect: 10,
     tickets: [],
     selected: new Set(),
-    editedResolutions: {},
-    editingCode: "",
-    editingDraft: "",
     mailDrafts: {},
     sendMail: false,
     filter: "all",
@@ -308,8 +287,7 @@ _JS = r"""
       if (q) {
         const hay = [
           t.code, t.subject, t.description, t.requesterName,
-          t.processDetail, t.resolution, t.currentResolution,
-          t.mailDetail, t.closeDetail, state.editedResolutions[t.code],
+          t.processDetail, t.mailDetail, t.closeDetail,
         ].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -319,19 +297,6 @@ _JS = r"""
 
   function selectedInScreenOrder() {
     return state.tickets.filter((t) => state.selected.has(t.code) && t.selectable);
-  }
-
-  function editedResolutionsInScreenOrder() {
-    const list = [];
-    state.tickets.forEach((t) => {
-      if (Object.prototype.hasOwnProperty.call(state.editedResolutions, t.code)) {
-        list.push({
-          ticketCode: t.code,
-          resolution: sanitizeDelims(state.editedResolutions[t.code]),
-        });
-      }
-    });
-    return list;
   }
 
   function closeActiveOverlay(returnFocus) {
@@ -364,7 +329,7 @@ _JS = r"""
   }
 
   function openMailPopover(ticket, anchorEl) {
-    if (state.editingCode || state.submitted || state.sending || state.tempMailing.has(ticket.code) || isCanceledStatus(ticket)) {
+    if (state.submitted || state.sending || state.tempMailing.has(ticket.code) || isCanceledStatus(ticket)) {
       return;
     }
     const wasSame = activeOverlay && activeOverlay.getAttribute("data-code") === ticket.code && activeAnchor === anchorEl;
@@ -418,11 +383,10 @@ _JS = r"""
       cancelBtn.disabled = true;
 
       const selectedCodes = selectedInScreenOrder().map((t) => t.code);
-      const resolutions = editedResolutionsInScreenOrder();
       const ok = await sendQuickMail(code, draft, {
         source: "ilvg_close_ticket",
         selectedCodes,
-        resolutions,
+        resolutions: [],
       });
       draft.sending = false;
       if (ok) {
@@ -538,9 +502,8 @@ _JS = r"""
     clearBtn.disabled = n === 0 || state.submitted || state.sending;
     cancelBtn.disabled = state.submitted || state.sending;
     submitBtn.textContent = `Đóng ticket đã chọn (${n})`;
-    const editingLock = Boolean(state.editingCode);
-    submitBtn.disabled = n === 0 || editingLock || state.submitted || state.sending;
-    submitBtn.title = editingLock ? "Lưu hoặc hủy phần đang sửa trước" : "";
+    submitBtn.disabled = n === 0 || state.submitted || state.sending;
+    submitBtn.title = "";
 
     renderConfirmStrip();
   }
@@ -563,9 +526,9 @@ _JS = r"""
       const msg = state.systemError
         ? "Chưa có ticket nào để đóng. Rê chuột vào biểu tượng cảnh báo góc trên phải để xem chi tiết lỗi."
         : "Chưa có ticket nào để đóng.";
-      tbody.innerHTML = `<tr><td colspan="7" class="empty">${msg}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="empty">${msg}</td></tr>`;
     } else if (!visible.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty">Không có ticket phù hợp bộ lọc.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="empty">Không có ticket phù hợp bộ lọc.</td></tr>`;
     } else {
       const maxReached = state.selected.size >= state.maxSelect;
       tbody.innerHTML = visible.map((t) => {
@@ -605,55 +568,13 @@ _JS = r"""
         const warnHtml = t.warning ? `<div class="res-warn">⚠ ${esc(t.warning)}</div>` : "";
         const procHtml = `<div class="proc-stack"><span class="badge ${pm.cls}">${esc(pm.label)}</span>${procDetailHtml}${warnHtml}</div>`;
 
-        // Column 6: Kết quả xử lý (edit trigger lives in Thao tác column)
-        let resHtml = "";
-        if (state.editingCode === code) {
-          resHtml = `
-            <div class="res-edit-box">
-              <textarea id="ct-edit-ta" class="textarea" maxlength="1000" rows="3" placeholder="Nhập kết quả xử lý...">${esc(state.editingDraft)}</textarea>
-              <div class="res-edit-actions">
-                <span class="muted" style="font-size:11px;margin-right:auto" id="ct-edit-count">${state.editingDraft.length}/1000</span>
-                <button type="button" class="btn btn-sm" id="ct-edit-cancel">Hủy</button>
-                <button type="button" class="btn btn-primary btn-sm" id="ct-edit-save">Lưu</button>
-              </div>
-            </div>
-          `;
-        } else {
-          const hasEdited = Object.prototype.hasOwnProperty.call(state.editedResolutions, code);
-          let textHtml = "";
-          let metaBadges = "";
-          if (hasEdited) {
-            textHtml = `<div class="res-text">${esc(state.editedResolutions[code])}</div>`;
-            metaBadges = `<span class="badge badge-warn">Đã sửa</span>`;
-          } else if (t.resolution) {
-            textHtml = `<div class="res-text">${esc(t.resolution)}</div>`;
-          } else if (t.currentResolution) {
-            textHtml = `<div class="res-text">${esc(t.currentResolution)}</div>`;
-            metaBadges = `<span class="badge badge-neutral" title="Không ghi đè kết quả đang có trên ticket">Đã có trên ticket</span>`;
-          } else {
-            textHtml = `<div class="res-text muted-italic">(chưa có)</div>`;
-          }
-          resHtml = `<div class="res-top">${textHtml}</div>${metaBadges ? `<div class="res-meta">${metaBadges}</div>` : ""}`;
-        }
-
-        // Column 7: Thao tác (Sửa kết quả xử lý + Mail)
-        const editingLock = Boolean(state.editingCode);
-        const editDisabled = editingLock || state.submitted || state.sending || isTempClosing;
-        const editTip = editingLock
-          ? "Lưu hoặc hủy phần đang sửa trước"
-          : `Sửa kết quả xử lý #${code}`;
-        const editHtml = t.selectable
-          ? `<button type="button" class="icon-btn ct-edit-btn" data-code="${esc(code)}" aria-label="${esc(editTip)}" title="${esc(editTip)}" ${editDisabled ? "disabled" : ""}>${ICONS.editPencil}</button>`
-          : `<span class="act-spacer" aria-hidden="true"></span>`;
-
+        // Column 6: Thao tác (Mail icon only)
         const mInfo = getMailIconInfo(t);
         const canceled = isCanceledStatus(t);
-        const mailDisabled = canceled || editingLock || state.submitted || state.sending || state.tempMailing.has(code);
+        const mailDisabled = canceled || state.submitted || state.sending || state.tempMailing.has(code);
         const mailTip = state.tempMailing.has(code)
           ? "Đang gửi mail"
-          : (editingLock
-              ? "Lưu hoặc hủy phần đang sửa trước"
-              : (canceled ? "Ticket đã hủy, không gửi mail" : mInfo.tip));
+          : (canceled ? "Ticket đã hủy, không gửi mail" : mInfo.tip);
         const mailHtml = `<button type="button" class="icon-btn ct-mail-btn ${mInfo.cls}" data-code="${esc(code)}" aria-label="${esc(mailTip)}" title="${esc(mailTip)}" ${mailDisabled ? "disabled" : ""}>${mInfo.icon}</button>`;
 
         return `<tr class="${isSel ? "selected" : ""} ${!t.selectable ? "row-locked" : ""}">
@@ -670,8 +591,7 @@ _JS = r"""
           </td>
           <td class="ct-col-ticket-st"><div class="st-stack">${ticketStHtml}</div></td>
           <td class="ct-col-proc">${procHtml}</td>
-          <td class="ct-col-res">${resHtml}</td>
-          <td class="ct-col-act"><div class="act-group">${editHtml}${mailHtml}</div></td>
+          <td class="ct-col-act"><div class="act-group">${mailHtml}</div></td>
         </tr>`;
       }).join("");
     }
@@ -712,56 +632,12 @@ _JS = r"""
         if (tk) openMailPopover(tk, el);
       });
     });
-    tbody.querySelectorAll(".ct-edit-btn").forEach((el) => {
-      el.addEventListener("click", () => {
-        closeActiveOverlay(false);
-        const c = el.getAttribute("data-code");
-        const tk = state.tickets.find((t) => t.code === c);
-        if (!tk || !tk.selectable || state.submitted || state.sending) return;
-        state.editingCode = c;
-        state.editingDraft = Object.prototype.hasOwnProperty.call(state.editedResolutions, c)
-          ? state.editedResolutions[c]
-          : String(tk.resolution || tk.currentResolution || "");
-        state.confirmWarnOpen = false;
-        render();
-        const ta = document.getElementById("ct-edit-ta");
-        if (ta) ta.focus();
-      });
-    });
-
-    const editTa = document.getElementById("ct-edit-ta");
-    if (editTa) {
-      editTa.addEventListener("input", () => {
-        state.editingDraft = editTa.value.slice(0, 1000);
-        const cnt = document.getElementById("ct-edit-count");
-        if (cnt) cnt.textContent = `${state.editingDraft.length}/1000`;
-      });
-      document.getElementById("ct-edit-cancel").addEventListener("click", () => {
-        state.editingCode = "";
-        state.editingDraft = "";
-        render();
-      });
-      document.getElementById("ct-edit-save").addEventListener("click", () => {
-        const c = state.editingCode;
-        const tk = state.tickets.find((t) => t.code === c);
-        const nextVal = String(state.editingDraft || "").trim();
-        const origVal = String((tk && (tk.resolution || tk.currentResolution)) || "").trim();
-        if (!nextVal || nextVal === origVal) {
-          delete state.editedResolutions[c];
-        } else {
-          state.editedResolutions[c] = nextVal;
-        }
-        state.editingCode = "";
-        state.editingDraft = "";
-        render();
-      });
-    }
 
     renderFooter(totalPages);
   }
 
   async function executeClose() {
-    if (state.submitted || state.sending || state.editingCode) return;
+    if (state.submitted || state.sending) return;
     const chosen = selectedInScreenOrder();
     if (!chosen.length) return;
 
@@ -774,22 +650,11 @@ _JS = r"""
     const mailTicketCodes = state.sendMail
       ? chosen.filter(isMailEligibleForFooter).map((t) => t.code)
       : [];
-    const resolutions = [];
-    const extraBlocks = [];
-
-    chosen.forEach((t) => {
-      if (Object.prototype.hasOwnProperty.call(state.editedResolutions, t.code)) {
-        const clean = sanitizeDelims(state.editedResolutions[t.code]);
-        resolutions.push({ ticketCode: t.code, resolution: clean });
-        extraBlocks.push(`Kết quả xử lý đã sửa của #${t.code}:\n<<<\n${clean}\n>>>`);
-      }
-    });
 
     const mailText = mailTicketCodes.length
       ? mailTicketCodes.map((c) => "#" + c).join(", ")
       : "không";
-    const headLine = `Đồng ý đóng các ticket: ${ticketCodes.map((c) => "#" + c).join(", ")} (gửi mail báo requester: ${mailText}).`;
-    const msg = extraBlocks.length ? `${headLine}\n${extraBlocks.join("\n")}` : headLine;
+    const msg = `Đồng ý đóng các ticket: ${ticketCodes.map((c) => "#" + c).join(", ")} (gửi mail báo requester: ${mailText}).`;
 
     await updateModelContext(
       `Technician xác nhận đóng ${ticketCodes.length} ticket`,
@@ -798,7 +663,7 @@ _JS = r"""
         action: "dong_nhieu_ticket",
         ticketCodes,
         mailTicketCodes,
-        resolutions,
+        resolutions: [],
       }
     );
     const ok = await sendMessage(msg, true);
@@ -840,7 +705,6 @@ _JS = r"""
           mailStatus: validMail[ms] ? ms : "CHUA_GUI",
           mailDetail: String(t.mailDetail || ""),
           mailDraft: String(t.mailDraft || ""),
-          currentResolution: String(t.currentResolution || ""),
         });
       });
       state.selected = new Set();
@@ -852,9 +716,6 @@ _JS = r"""
           preCount++;
         }
       });
-      state.editedResolutions = {};
-      state.editingCode = "";
-      state.editingDraft = "";
       state.mailDrafts = {};
       state.sendMail = false;
       state.confirmWarnOpen = false;
@@ -933,7 +794,7 @@ _JS = r"""
   });
 
   document.getElementById("ct-submit").addEventListener("click", async () => {
-    if (state.submitted || state.sending || state.editingCode) return;
+    if (state.submitted || state.sending) return;
     const chosen = selectedInScreenOrder();
     if (!chosen.length) return;
     const hasWarn = chosen.some((t) => Boolean(t.warning));

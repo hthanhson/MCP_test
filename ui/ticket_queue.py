@@ -235,9 +235,7 @@ _JS = r"""
   function getOrCreateCloseDraft(ticket) {
     const code = normTicketCode(ticket.code || ticket.id);
     if (!state.closeDrafts[code]) {
-      const isDone = rawProcessStatus(ticket) === "DA_XU_LY";
       state.closeDrafts[code] = {
-        resolution: isDone ? String(ticket.processDetail || "") : "",
         sendEmail: false,
         sending: false,
       };
@@ -346,10 +344,6 @@ _JS = r"""
       </div>
       <div class="pop-sub">Ticket sẽ chuyển sang Closed trên SDP.</div>
       ${warnText ? `<div class="banner banner-warn">${esc(warnText)}</div>` : ""}
-      <div class="field">
-        <label for="popc-res">Kết quả xử lý (không bắt buộc)</label>
-        <textarea id="popc-res" class="textarea" rows="2">${esc(draft.resolution)}</textarea>
-      </div>
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
         <input type="checkbox" class="chk" id="popc-mail" ${draft.sendEmail ? "checked" : ""} />
         Gửi mail báo requester
@@ -367,12 +361,10 @@ _JS = r"""
     const closeX = el.querySelector("#pop-close-x");
     const noBtn = el.querySelector("#popc-no");
     const yesBtn = el.querySelector("#popc-yes");
-    const resEl = el.querySelector("#popc-res");
     const mailEl = el.querySelector("#popc-mail");
 
     closeX.addEventListener("click", () => closeActiveOverlay(true));
     noBtn.addEventListener("click", () => closeActiveOverlay(true));
-    resEl.addEventListener("input", () => { draft.resolution = resEl.value; });
     mailEl.addEventListener("change", () => { draft.sendEmail = Boolean(mailEl.checked); });
 
     yesBtn.addEventListener("click", async () => {
@@ -381,11 +373,8 @@ _JS = r"""
       yesBtn.disabled = true;
       noBtn.disabled = true;
 
-      const cleanRes = sanitizeDelims(draft.resolution || "").trim();
       const sendMailLabel = draft.sendEmail ? "có" : "không";
-      const msg = cleanRes
-        ? `Đồng ý đóng ticket #${code} (gửi mail báo requester: ${sendMailLabel}).\nKết quả xử lý:\n<<<\n${cleanRes}\n>>>`
-        : `Đồng ý đóng ticket #${code} (gửi mail báo requester: ${sendMailLabel}).`;
+      const msg = `Đồng ý đóng ticket #${code} (gửi mail báo requester: ${sendMailLabel}).`;
 
       await updateModelContext(
         `Technician xác nhận đóng ticket #${code}`,
@@ -393,7 +382,7 @@ _JS = r"""
           confirmed: true,
           action: "dong_ticket",
           ticketCode: code,
-          resolution: cleanRes,
+          resolution: "",
           sendEmail: Boolean(draft.sendEmail),
         }
       );

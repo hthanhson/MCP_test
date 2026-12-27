@@ -7,11 +7,13 @@ from typing import Any
 
 from .config import (
     FORM_TYPES,
+    FORM_TYPE_LABELS,
     MANUAL_REVIEW_REQUEST_TYPES,
     NOTE_ONLY_REQUEST_TYPES,
     PROCESS_STATUS_LABELS,
     REQUEST_TYPE_LABELS,
     REVIEW_STREAMS,
+    ROLE_LABELS,
 )
 
 DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -49,6 +51,34 @@ def _is_valid_time_compact(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _fmt_date_compact(value: str) -> str:
+    if DATE_COMPACT_RE.match(value):
+        return f"{value[6:8]}/{value[4:6]}/{value[0:4]}"
+    return value
+
+
+def _fmt_time_compact(value: str) -> str:
+    if TIME_COMPACT_RE.match(value):
+        return f"{value[0:2]}:{value[2:4]}"
+    return value
+
+
+def _fmt_date_iso(value: str) -> str:
+    if DATE_ISO_RE.match(value):
+        return f"{value[8:10]}/{value[5:7]}/{value[0:4]}"
+    return value
+
+
+def _named_or_id(name: Any, obj_id: Any) -> str:
+    n = str(name or "").strip()
+    c = str(obj_id or "").strip()
+    if n:
+        return n
+    if c:
+        return f"Chưa có tên (ID {c})"
+    return ""
 
 
 def _parse_int_field(value: Any) -> tuple[int | None, str]:
@@ -143,23 +173,22 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             type_id, type_text = _parse_int_field(raw_type)
             if type_id is None:
-                errors.append(f"Dòng {idx} ({req_id or '?'}): chưa xác định loại yêu cầu (requestTypeId).")
+                errors.append(f"Dòng {idx} ({req_id or '?'}): chưa chọn loại đơn.")
         except ValueError:
-            type_text = str(raw_type).strip()
-            errors.append(f"Dòng {idx} ({req_id}): loại yêu cầu '{type_text}' không phải số.")
+            errors.append(f"Dòng {idx} ({req_id}): loại đơn không hợp lệ.")
 
         blocked = False
         if type_id in NOTE_ONLY_REQUEST_TYPES:
             blocked = True
             label = REQUEST_TYPE_LABELS[type_id]
             errors.append(
-                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — chỉ gửi mail cho requester."
+                f"Dòng {idx} ({req_id}): loại đơn {label} KHÔNG được gọi thao tác quản trị — chỉ gửi mail cho requester."
             )
         elif type_id in MANUAL_REVIEW_REQUEST_TYPES:
             blocked = True
             label = REQUEST_TYPE_LABELS[type_id]
             errors.append(
-                f"Dòng {idx} ({req_id}): loại {type_id} ({label}) KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
+                f"Dòng {idx} ({req_id}): loại đơn {label} KHÔNG được gọi thao tác quản trị — báo Cần bạn xem."
             )
 
         action = str(row.get("action") or "Hủy").strip()
@@ -172,19 +201,22 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 status_id = parsed_status
                 if status_id is None:
-                    errors.append(f"Dòng {idx} ({req_id}): cần điền mã trạng thái mới / hiện tại (processStatusId).")
+                    errors.append(f"Dòng {idx} ({req_id}): chưa chọn trạng thái mới.")
         except ValueError:
-            status_text = str(raw_status).strip()
-            errors.append(f"Dòng {idx} ({req_id}): mã trạng thái '{status_text}' không phải số.")
+            errors.append(f"Dòng {idx} ({req_id}): trạng thái mới không hợp lệ.")
 
         for field_key, label in (("startDate", "Ngày bắt đầu"), ("endDate", "Ngày kết thúc")):
             val = str(row.get(field_key) or "").strip()
             if val and not _is_valid_date_compact(val):
-                errors.append(f"Dòng {idx} ({req_id}): {label} '{val}' phải đúng định dạng YYYYMMDD.")
+                errors.append(
+                    f"Dòng {idx} ({req_id}): {label} '{_fmt_date_compact(val)}' phải đúng định dạng dd/MM/yyyy."
+                )
         for field_key, label in (("startTime", "Giờ bắt đầu"), ("endTime", "Giờ kết thúc")):
             val = str(row.get(field_key) or "").strip()
             if val and not _is_valid_time_compact(val):
-                errors.append(f"Dòng {idx} ({req_id}): {label} '{val}' phải đúng định dạng HHMMSS.")
+                errors.append(
+                    f"Dòng {idx} ({req_id}): {label} '{_fmt_time_compact(val)}' phải đúng định dạng HH:mm."
+                )
 
         sd = str(row.get("startDate") or "").strip()
         ed = str(row.get("endDate") or "").strip()
@@ -198,8 +230,9 @@ def validate_request_action(payload: dict[str, Any]) -> dict[str, Any]:
             )
 
         if type_id in (2, 3) and req_id and "." not in req_id:
+            type_label = REQUEST_TYPE_LABELS.get(type_id, "này")
             warnings.append(
-                f"Dòng {idx} ({req_id}): loại {type_id} thường có phần sau dấu chấm (vd 7949117.1). Kiểm tra lại mã đầy đủ."
+                f"Dòng {idx} ({req_id}): đơn {type_label} thường có phần sau dấu chấm (vd 7949117.1). Kiểm tra lại mã đầy đủ."
             )
 
         normalized.append(
@@ -243,22 +276,27 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
         role = str(payload.get("role") or "").strip()
         new_person = str(payload.get("newPersonId") or "").strip()
         if not pool_id:
-            errors.append("Thiếu mã pool đánh giá.")
+            errors.append("Thiếu thông tin pool đánh giá.")
         if not emp_id:
-            errors.append("Thiếu mã nhân viên được đánh giá.")
-        if role not in ("nguoi_danh_gia", "nguoi_phe_duyet", "nguoi_uy_quyen"):
+            errors.append("Thiếu nhân viên được đánh giá.")
+        if role not in ROLE_LABELS:
             errors.append("Vai trò cần đổi không hợp lệ.")
         if role != "nguoi_uy_quyen" and not new_person:
-            errors.append("Thiếu mã nhân viên người đánh giá / phê duyệt mới.")
+            errors.append("Thiếu người đánh giá / phê duyệt mới.")
+        pool_disp = _named_or_id(payload.get("poolName"), pool_id)
+        emp_disp = _named_or_id(payload.get("employeeName"), emp_id)
+        new_disp = _named_or_id(payload.get("newPersonName"), new_person)
         return {
             "valid": len(errors) == 0,
             "errors": errors,
             "warnings": warnings,
             "summaryLines": [
-                f"Pool: #{pool_id}" if pool_id else "",
-                f"Nhân viên: {emp_id}" if emp_id else "",
-                f"Vai trò: {role}",
-                f"Người mới: {new_person or '(Bỏ ủy quyền)'}",
+                line for line in [
+                    f"Pool: {pool_disp}" if pool_disp else "",
+                    f"Nhân viên: {emp_disp}" if emp_disp else "",
+                    f"Vai trò: {ROLE_LABELS.get(role, role)}" if role else "",
+                    f"Người mới: {new_disp or 'Bỏ ủy quyền'}",
+                ] if line
             ],
             "formConfig": "",
         }
@@ -270,9 +308,9 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     if mode in ("create_phase", "create_form") and not name:
         errors.append("Chưa nhập tên.")
     if start_date and not _is_valid_date_iso(start_date):
-        errors.append("Ngày bắt đầu phải đúng định dạng yyyy-MM-dd.")
+        errors.append("Ngày bắt đầu phải đúng định dạng dd/MM/yyyy.")
     if end_date and not _is_valid_date_iso(end_date):
-        errors.append("Ngày kết thúc phải đúng định dạng yyyy-MM-dd.")
+        errors.append("Ngày kết thúc phải đúng định dạng dd/MM/yyyy.")
     if mode in ("create_phase", "create_form"):
         if not start_date:
             errors.append("Thiếu ngày bắt đầu.")
@@ -285,29 +323,29 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     if mode in ("create_phase", "edit_phase", "edit_form"):
         summary_lines = [line for line in [
             f"Tên: {name}" if name else "",
-            f"Thời gian: {start_date or '-'} → {end_date or '-'}",
+            f"Thời gian: {_fmt_date_iso(start_date) or '-'} → {_fmt_date_iso(end_date) or '-'}",
         ] if line]
         if mode == "create_phase":
             org_ids = _parse_org_ids(payload.get("orgIds"))
             if not org_ids:
                 errors.append("Chưa chọn đơn vị áp dụng.")
             summary_lines.append(f"Theo quý: {'Có' if payload.get('isQuarterly') else 'Không'}")
-            summary_lines.append(f"Đơn vị: {', '.join(str(o) for o in org_ids)}")
+            summary_lines.append(f"Số đơn vị: {len(org_ids)}")
         if mode == "edit_phase":
             q_start = str(payload.get("quarterStartDate") or "").strip()
             q_end = str(payload.get("quarterEndDate") or "").strip()
             if q_start and not _is_valid_date_iso(q_start):
-                errors.append("Ngày bắt đầu quý phải đúng định dạng yyyy-MM-dd.")
+                errors.append("Ngày bắt đầu quý phải đúng định dạng dd/MM/yyyy.")
             if q_end and not _is_valid_date_iso(q_end):
-                errors.append("Ngày kết thúc quý phải đúng định dạng yyyy-MM-dd.")
+                errors.append("Ngày kết thúc quý phải đúng định dạng dd/MM/yyyy.")
             if q_start and q_end and _is_valid_date_iso(q_start) and _is_valid_date_iso(q_end):
                 if q_end < q_start:
                     errors.append("Ngày kết thúc quý không được nhỏ hơn ngày bắt đầu quý.")
             if q_start or q_end:
-                summary_lines.append(f"Thời gian quý: {q_start or '-'} → {q_end or '-'}")
+                summary_lines.append(f"Thời gian quý: {_fmt_date_iso(q_start) or '-'} → {_fmt_date_iso(q_end) or '-'}")
             org_ids_edit = _parse_org_ids(payload.get("orgIds"))
             if org_ids_edit:
-                summary_lines.append(f"Đơn vị: {', '.join(org_ids_edit)}")
+                summary_lines.append(f"Số đơn vị: {len(org_ids_edit)}")
         if mode in ("edit_phase", "edit_form") and str(payload.get("status") or "") == "tat":
             warnings.append("QTNS không có API xóa: thao tác sẽ TẮT đối tượng thay vì xóa.")
         return {
@@ -336,9 +374,13 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     if not check_phase_id:
         errors.append("Chưa chọn kỳ đánh giá.")
     if form_type not in FORM_TYPES:
-        errors.append(f"Loại biểu mẫu phải là một trong: {', '.join(FORM_TYPES)}.")
+        errors.append(
+            f"Loại biểu mẫu phải là một trong: {', '.join(FORM_TYPE_LABELS[ft] for ft in FORM_TYPES)}."
+        )
     if stream_code not in VALID_STREAM_CODES:
-        errors.append(f"Luồng đánh giá phải là một trong: {', '.join(sorted(VALID_STREAM_CODES))}.")
+        errors.append(
+            f"Luồng đánh giá phải là một trong: {', '.join(s['name'] for s in REVIEW_STREAMS)}."
+        )
     if not org_ids:
         errors.append("Chưa chọn đơn vị áp dụng.")
 
@@ -347,10 +389,14 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     phase_end = str(payload.get("phaseEndDate") or "").strip()
     if phase_start and start_date and _is_valid_date_iso(phase_start) and _is_valid_date_iso(start_date):
         if start_date < phase_start:
-            warnings.append(f"Thời gian biểu mẫu vượt thời gian kỳ ({phase_start} → {phase_end}).")
+            warnings.append(
+                f"Thời gian biểu mẫu vượt thời gian kỳ ({_fmt_date_iso(phase_start)} → {_fmt_date_iso(phase_end)})."
+            )
     if phase_end and end_date and _is_valid_date_iso(phase_end) and _is_valid_date_iso(end_date):
         if end_date > phase_end and not any("vượt thời gian kỳ" in w for w in warnings):
-            warnings.append(f"Thời gian biểu mẫu vượt thời gian kỳ ({phase_start} → {phase_end}).")
+            warnings.append(
+                f"Thời gian biểu mẫu vượt thời gian kỳ ({_fmt_date_iso(phase_start)} → {_fmt_date_iso(phase_end)})."
+            )
 
     form_config_str = ""
     summary_lines: list[str] = []
@@ -360,7 +406,7 @@ def build_form_config(payload: dict[str, Any]) -> dict[str, Any]:
     elif form_type == "360NF" and stream_code == "360NF":
         configs_in = payload.get("simpleConfigs") or []
         if not configs_in:
-            errors.append("Chưa nhập thang điểm cho biểu mẫu 360NF.")
+            errors.append("Chưa nhập thang điểm cho biểu mẫu Đánh giá 360.")
         configs = []
         weights_labels = []
         for idx, c in enumerate(configs_in):

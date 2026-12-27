@@ -68,6 +68,14 @@ _JS = r"""
     nguoi_phe_duyet: "Người phê duyệt (CBLĐ)",
     nguoi_uy_quyen: "Người được ủy quyền",
   };
+  const FORM_TYPE_LABELS = {
+    OFF: "Tắt / không đánh giá",
+    NV: "Nhân viên",
+    LD: "Lãnh đạo",
+    "360NF": "Đánh giá 360",
+  };
+  const FORM_TYPE_OPTIONS = ["OFF", "NV", "LD", "360NF"];
+
   let state = {
     mode: "create_form",
     ticketCode: "",
@@ -132,6 +140,67 @@ _JS = r"""
     }, 0);
   }
 
+  function isoToDisplayDate(raw) {
+    const s = String(raw || "").trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    return s;
+  }
+
+  function displayToIsoDate(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    return s;
+  }
+
+  function formatNamed(name, id) {
+    const n = String(name || "").trim();
+    const code = String(id || "").trim();
+    if (n) return n;
+    if (code) return `Chưa có tên (ID ${code})`;
+    return "";
+  }
+
+  function formatOrgName(id) {
+    const sid = String(id || "").trim();
+    if (!sid) return "";
+    const match = state.orgUnits.find((o) => String(o.organization_id) === sid);
+    if (match && String(match.organization_name || "").trim()) {
+      return String(match.organization_name).trim();
+    }
+    return `Chưa có tên (ID ${sid})`;
+  }
+
+  function formatOrgList(idsOrStr) {
+    const list = Array.isArray(idsOrStr)
+      ? idsOrStr.map((x) => String(x || "").trim()).filter(Boolean)
+      : String(idsOrStr || "").split(",").map((x) => x.trim()).filter(Boolean);
+    return list.map(formatOrgName).join(", ");
+  }
+
+  function getFormTypeLabel(code) {
+    const c = String(code || "").trim();
+    if (FORM_TYPE_LABELS[c]) return FORM_TYPE_LABELS[c];
+    return c ? `Chưa có tên (ID ${c})` : "";
+  }
+
+  function getStreamLabel(code) {
+    const c = String(code || "").trim();
+    const found = state.reviewStreams.find((s) => String(s.code) === c);
+    if (found && String(found.name || "").trim()) return String(found.name).trim();
+    return c ? `Chưa có tên (ID ${c})` : "";
+  }
+
+  function getPhaseLabel(phaseId) {
+    const pid = String(phaseId || "").trim();
+    if (!pid) return "";
+    const found = state.checkPhases.find((p) => String(p.id) === pid);
+    if (found) return formatNamed(found.name, found.id);
+    return `Chưa có tên (ID ${pid})`;
+  }
+
   function curVal(key) {
     const v = state.current && state.current[key];
     return v !== undefined && v !== null && String(v).trim() !== "" ? String(v).trim() : "";
@@ -139,13 +208,6 @@ _JS = r"""
 
   function fmtCur(val) {
     return val ? esc(val) : `<span class="muted">chưa có</span>`;
-  }
-
-  function fmtPerson(name, id) {
-    const n = String(name || "").trim();
-    const code = String(id || "").trim();
-    if (n && code) return `${n} (${code})`;
-    return n || code || "";
   }
 
   function statusLabel(st) {
@@ -180,20 +242,22 @@ _JS = r"""
     document.getElementById("rb-alerts").innerHTML = parts.join("");
   }
 
-  function renderOrgSelector() {
+  function renderOrgSelector(dis) {
     if (!state.orgUnits.length) {
-      return `<input type="text" class="input" id="f-orgids-text" value="${esc((state.form.orgIds || []).join(","))}" placeholder="ID đơn vị cấp 2, cách nhau dấu phẩy (vd: 45002501)" />`;
+      const names = formatOrgList(state.form.orgIds);
+      return `<div class="muted" style="font-size:12px">${names ? esc(names) : "Chưa có danh sách đơn vị để chọn."}</div>`;
     }
     const sel = new Set((state.form.orgIds || []).map(String));
     return `<div class="org-chips">${state.orgUnits.map((o) => {
       const id = String(o.organization_id);
+      const label = formatNamed(o.organization_name, id);
       const act = sel.has(id);
-      return `<button type="button" class="org-chip ${act ? "active" : ""}" data-org="${esc(id)}">${act ? "✓ " : ""}${esc(o.organization_name)} (${esc(id)})</button>`;
+      return `<button type="button" class="org-chip ${act ? "active" : ""}" data-org="${esc(id)}" ${dis || ""}>${act ? "✓ " : ""}${esc(label)}</button>`;
     }).join("")}</div>`;
   }
 
-  function renderDiffRow(label, currentStr, newVal, inputHtml, extraNote) {
-    const changed = Boolean(String(newVal || "").trim()) && String(newVal).trim() !== String(currentStr || "").trim();
+  function renderDiffRow(label, currentStr, newCompareStr, inputHtml, extraNote) {
+    const changed = Boolean(String(newCompareStr || "").trim()) && String(newCompareStr).trim() !== String(currentStr || "").trim();
     return `<tr class="${changed ? "diff-changed" : ""}">
       <td><strong>${esc(label)}</strong>${changed ? ` <span class="badge badge-info">Đang đổi</span>` : ""}</td>
       <td>${fmtCur(currentStr)}</td>
@@ -217,20 +281,19 @@ _JS = r"""
     const dis = state.submitted || state.sending ? "disabled" : "";
 
     if (state.mode === "switch_pool") {
-      const curHolder = fmtPerson(curVal("personName"), curVal("personId"));
-      const newHolder = fmtPerson(f.newPersonName, f.newPersonId);
+      const curHolder = formatNamed(curVal("personName"), curVal("personId"));
+      const newHolder = formatNamed(f.newPersonName, f.newPersonId);
       const isRevokeDelegate = f.role === "nguoi_uy_quyen" && !String(f.newPersonId || "").trim();
-      const poolText = fmtPerson(f.poolName, f.poolId ? "#" + f.poolId : "");
-      const empText = fmtPerson(f.employeeName, f.employeeId);
+      const poolText = formatNamed(f.poolName, f.poolId);
+      const empText = formatNamed(f.employeeName, f.employeeId);
+      const newChanged = (isRevokeDelegate && curHolder) || (f.newPersonId && f.newPersonId !== curVal("personId"));
       area.innerHTML = `<div class="card">
         <div class="grid-3" style="margin-bottom:10px">
           <div class="field"><label>Pool đánh giá</label>
-            <input class="input rb-inp" data-key="poolId" value="${esc(f.poolId)}" placeholder="ID pool (vd: 102)" ${dis} />
-            ${poolText ? `<span class="muted" style="font-size:11px">${esc(poolText)}</span>` : ""}
+            <div class="qm-to">${esc(poolText || "Chưa chọn pool")}</div>
           </div>
-          <div class="field"><label>Nhân viên được đánh giá (uid)</label>
-            <input class="input rb-inp" data-key="employeeId" value="${esc(f.employeeId)}" placeholder="vd: VG012345" ${dis} />
-            ${empText ? `<span class="muted" style="font-size:11px">${esc(empText)}</span>` : ""}
+          <div class="field"><label>Nhân viên được đánh giá</label>
+            <div class="qm-to">${esc(empText || "Chưa chọn nhân viên")}</div>
           </div>
           <div class="field"><label>Vai trò cần đổi</label>
             <select class="select rb-inp" data-key="role" ${dis}>
@@ -244,16 +307,15 @@ _JS = r"""
           <table>
             <thead><tr><th>Mục</th><th>Hiện tại</th><th>Mới</th></tr></thead>
             <tbody>
-              <tr class="${(isRevokeDelegate && curHolder) || (f.newPersonId && f.newPersonId !== curVal("personId")) ? "diff-changed" : ""}">
+              <tr class="${newChanged ? "diff-changed" : ""}">
                 <td><strong>${esc(ROLE_LABELS[f.role] || f.role)}</strong></td>
                 <td>${fmtCur(curHolder)}</td>
                 <td>
-                  <input class="input input-sm rb-inp" data-key="newPersonId" value="${esc(f.newPersonId)}" placeholder="${f.role === "nguoi_uy_quyen" ? "Để trống = bỏ ủy quyền" : "Mã nhân viên mới (uid)"}" style="width:100%" ${dis} />
-                  <div style="font-size:11px;margin-top:3px" class="${isRevokeDelegate ? "" : "muted"}">
-                    ${isRevokeDelegate
-                      ? `<span class="badge badge-warn">Bỏ ủy quyền</span>`
-                      : (newHolder ? `Sẽ đổi thành: <strong>${esc(newHolder)}</strong>` : "Nhập mã NV người mới")}
-                  </div>
+                  ${isRevokeDelegate
+                    ? `<span class="badge badge-warn">Bỏ ủy quyền</span>`
+                    : (newHolder
+                        ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><strong>${esc(newHolder)}</strong>${f.role === "nguoi_uy_quyen" ? `<button type="button" class="btn btn-sm" id="rb-revoke-del" ${dis}>Bỏ ủy quyền</button>` : ""}</div>`
+                        : `<span class="muted">Chưa có người mới</span>`)}
                 </td>
               </tr>
             </tbody>
@@ -261,42 +323,58 @@ _JS = r"""
         </div>
       </div>`;
       bindCommonInputs();
+      const revBtn = document.getElementById("rb-revoke-del");
+      if (revBtn) revBtn.addEventListener("click", () => {
+        state.form.newPersonId = "";
+        state.form.newPersonName = "";
+        invalidatePreview();
+        renderForm();
+      });
       return;
     }
 
     if (state.mode === "edit_phase" || state.mode === "edit_form") {
-      const noun = state.mode === "edit_phase" ? "kỳ đánh giá" : "biểu mẫu";
+      const noun = state.mode === "edit_phase" ? "Kỳ đánh giá" : "Biểu mẫu";
+      const entityLabel = formatNamed(curVal("name") || f.name, f.id);
       const curSt = statusLabel(curVal("status"));
-      const curOrgs = curVal("orgIds");
-      const newOrgsStr = (f.orgIds || []).join(",");
+      const curStartDisp = isoToDisplayDate(curVal("startDate"));
+      const newStartDisp = isoToDisplayDate(f.startDate);
+      const curEndDisp = isoToDisplayDate(curVal("endDate"));
+      const newEndDisp = isoToDisplayDate(f.endDate);
+      const curOrgsDisp = formatOrgList(curVal("orgIds"));
+      const newOrgsDisp = formatOrgList(f.orgIds);
       const rows = [
         renderDiffRow("Tên", curVal("name"), f.name, `<input class="input input-sm rb-inp" data-key="name" value="${esc(f.name)}" placeholder="Để trống = giữ nguyên" style="width:100%" ${dis} />`),
         renderDiffRow("Mô tả", curVal("description"), f.description, `<input class="input input-sm rb-inp" data-key="description" value="${esc(f.description)}" placeholder="Để trống = giữ nguyên" style="width:100%" ${dis} />`),
-        renderDiffRow("Ngày bắt đầu", curVal("startDate"), f.startDate, `<input type="date" class="input input-sm rb-inp" data-key="startDate" value="${esc(f.startDate)}" ${dis} />`),
-        renderDiffRow("Ngày kết thúc (gia hạn)", curVal("endDate"), f.endDate, `<input type="date" class="input input-sm rb-inp" data-key="endDate" value="${esc(f.endDate)}" ${dis} />`),
+        renderDiffRow("Ngày bắt đầu", curStartDisp, newStartDisp, `<input type="text" class="input input-sm rb-date" data-key="startDate" value="${esc(newStartDisp)}" placeholder="dd/MM/yyyy" ${dis} />`),
+        renderDiffRow("Ngày kết thúc (gia hạn)", curEndDisp, newEndDisp, `<input type="text" class="input input-sm rb-date" data-key="endDate" value="${esc(newEndDisp)}" placeholder="dd/MM/yyyy" ${dis} />`),
         renderDiffRow(
           "Trạng thái",
           curSt,
-          f.status,
+          statusLabel(f.status),
           `<select class="select input-sm rb-inp" data-key="status" ${dis}>
             <option value="" ${!f.status ? "selected" : ""}>Giữ nguyên</option>
             <option value="bat" ${f.status === "bat" ? "selected" : ""}>Bật (kích hoạt)</option>
             <option value="tat" ${f.status === "tat" ? "selected" : ""}>Tắt (vô hiệu hóa)</option>
           </select>`,
-          "QTNS không có API xóa: xin xóa sẽ chuyển sang Tắt."
+          "QTNS không có chức năng xóa: yêu cầu xóa sẽ chuyển sang Tắt."
         ),
       ];
       if (state.mode === "edit_phase") {
+        const curQsDisp = isoToDisplayDate(curVal("quarterStartDate"));
+        const newQsDisp = isoToDisplayDate(f.quarterStartDate);
+        const curQeDisp = isoToDisplayDate(curVal("quarterEndDate"));
+        const newQeDisp = isoToDisplayDate(f.quarterEndDate);
         rows.push(
-          renderDiffRow("Đơn vị cấp 2 (orgIds)", curOrgs, newOrgsStr, `<input class="input input-sm" id="f-orgids-text" value="${esc(newOrgsStr)}" placeholder="ID nối dấu phẩy (trống = giữ nguyên)" style="width:100%" ${dis} />`),
-          renderDiffRow("Bắt đầu quý", curVal("quarterStartDate"), f.quarterStartDate, `<input type="date" class="input input-sm rb-inp" data-key="quarterStartDate" value="${esc(f.quarterStartDate)}" ${dis} />`),
-          renderDiffRow("Kết thúc quý", curVal("quarterEndDate"), f.quarterEndDate, `<input type="date" class="input input-sm rb-inp" data-key="quarterEndDate" value="${esc(f.quarterEndDate)}" ${dis} />`)
+          renderDiffRow("Đơn vị cấp 2", curOrgsDisp, newOrgsDisp, renderOrgSelector(dis)),
+          renderDiffRow("Bắt đầu quý", curQsDisp, newQsDisp, `<input type="text" class="input input-sm rb-date" data-key="quarterStartDate" value="${esc(newQsDisp)}" placeholder="dd/MM/yyyy" ${dis} />`),
+          renderDiffRow("Kết thúc quý", curQeDisp, newQeDisp, `<input type="text" class="input input-sm rb-date" data-key="quarterEndDate" value="${esc(newQeDisp)}" placeholder="dd/MM/yyyy" ${dis} />`)
         );
       }
       area.innerHTML = `<div class="card">
-        <div class="field" style="max-width:220px;margin-bottom:10px">
-          <label>ID ${noun}</label>
-          <input class="input input-sm rb-inp" data-key="id" value="${esc(f.id)}" placeholder="Lấy từ danh sách ${noun}" ${dis} />
+        <div class="field" style="margin-bottom:10px">
+          <label>${esc(noun)}</label>
+          <div class="qm-to"><strong>${esc(entityLabel || "Chưa chọn")}</strong></div>
         </div>
         <div class="table-wrap">
           <table>
@@ -319,10 +397,10 @@ _JS = r"""
               <option value="true" ${f.isQuarterly ? "selected" : ""}>Có</option>
             </select>
           </div>
-          <div class="field"><label>Ngày bắt đầu (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" ${dis} /></div>
-          <div class="field"><label>Ngày kết thúc (yyyy-MM-dd)</label><input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" ${dis} /></div>
+          <div class="field"><label>Ngày bắt đầu</label><input type="text" class="input rb-date" data-key="startDate" value="${esc(isoToDisplayDate(f.startDate))}" placeholder="dd/MM/yyyy" ${dis} /></div>
+          <div class="field"><label>Ngày kết thúc</label><input type="text" class="input rb-date" data-key="endDate" value="${esc(isoToDisplayDate(f.endDate))}" placeholder="dd/MM/yyyy" ${dis} /></div>
         </div>
-        <div class="field" style="margin-top:10px"><label>Đơn vị cấp 2 áp dụng</label>${renderOrgSelector()}</div>
+        <div class="field" style="margin-top:10px"><label>Đơn vị cấp 2 áp dụng</label>${renderOrgSelector(dis)}</div>
         <div class="field" style="margin-top:10px"><label>Mô tả (tùy chọn)</label><textarea class="textarea rb-inp" data-key="description" ${dis}>${esc(f.description)}</textarea></div>
       </div>`;
       bindCommonInputs();
@@ -330,19 +408,32 @@ _JS = r"""
     }
 
     // create_form
-    const phaseOpts = state.checkPhases.map((p) =>
-      `<option value="${esc(p.id)}" ${String(f.checkPhaseId) === String(p.id) ? "selected" : ""}>#${esc(p.id)} · ${esc(p.name)} (${esc(p.startDate)} → ${esc(p.endDate)})</option>`
-    ).join("");
+    const phaseOpts = state.checkPhases.map((p) => {
+      const pName = formatNamed(p.name, p.id);
+      const sd = isoToDisplayDate(p.startDate);
+      const ed = isoToDisplayDate(p.endDate);
+      const range = (sd || ed) ? ` (${sd || "-"} → ${ed || "-"})` : "";
+      return `<option value="${esc(p.id)}" ${String(f.checkPhaseId) === String(p.id) ? "selected" : ""}>${esc(pName + range)}</option>`;
+    }).join("");
     const streamOpts = state.reviewStreams.map((s) =>
-      `<option value="${esc(s.code)}" ${f.reviewStreamCode === s.code ? "selected" : ""}>${esc(s.name)} (${esc(s.code)})</option>`
+      `<option value="${esc(s.code)}" ${f.reviewStreamCode === s.code ? "selected" : ""}>${esc(formatNamed(s.name, s.code))}</option>`
     ).join("");
+    const ftOpts = FORM_TYPE_OPTIONS.map((code) =>
+      `<option value="${esc(code)}" ${f.formType === code ? "selected" : ""}>${esc(getFormTypeLabel(code))}</option>`
+    ).join("");
+    const extraFtOpt = !FORM_TYPE_OPTIONS.includes(f.formType) && f.formType
+      ? `<option value="${esc(f.formType)}" selected>${esc(getFormTypeLabel(f.formType))}</option>`
+      : "";
+    const extraStreamOpt = !state.reviewStreams.some((s) => String(s.code) === String(f.reviewStreamCode)) && f.reviewStreamCode
+      ? `<option value="${esc(f.reviewStreamCode)}" selected>${esc(getStreamLabel(f.reviewStreamCode))}</option>`
+      : "";
 
     let configHtml = "";
     if (f.formType === "OFF") {
-      configHtml = `<div class="banner banner-info" style="margin-top:8px">Loại OFF không cần cấu hình đầu mục hay thang điểm.</div>`;
+      configHtml = `<div class="banner banner-info" style="margin-top:8px">Loại Tắt / không đánh giá không cần cấu hình đầu mục hay thang điểm.</div>`;
     } else if (f.formType === "360NF" && f.reviewStreamCode === "360NF") {
       configHtml = `<div class="group-card">
-        <div class="group-head"><strong>Thang điểm 360NF</strong><button type="button" class="btn btn-sm" id="rb-add-simple" ${dis}>+ Thêm mức điểm</button></div>
+        <div class="group-head"><strong>Thang điểm đánh giá 360</strong><button type="button" class="btn btn-sm" id="rb-add-simple" ${dis}>+ Thêm mức điểm</button></div>
         <div class="sub-list">${(f.simpleConfigs || []).map((c, ci) =>
           `<div class="sub-row">
             <input class="input input-sm rb-simple" data-ci="${ci}" data-k="vi" value="${esc(c.vi)}" placeholder="Nội dung tiếng Việt" ${dis} />
@@ -410,34 +501,29 @@ _JS = r"""
       </div>`;
     }
 
+    const phaseFieldHtml = state.checkPhases.length
+      ? `<select class="select rb-inp" data-key="checkPhaseId" ${dis}><option value="">-- Chọn kỳ --</option>${phaseOpts}</select>`
+      : `<div class="qm-to">${esc(getPhaseLabel(f.checkPhaseId) || "Chưa có kỳ đánh giá")}</div>`;
+
     area.innerHTML = `<div class="card">
       <div class="grid-2">
         <div class="field"><label>Tên biểu mẫu</label><input class="input rb-inp" data-key="name" value="${esc(f.name)}" placeholder="vd: Biểu mẫu 360 KPI Q1/2027" ${dis} /></div>
-        <div class="field"><label>Kỳ đánh giá</label>
-          ${state.checkPhases.length
-            ? `<select class="select rb-inp" data-key="checkPhaseId" ${dis}><option value="">-- Chọn kỳ --</option>${phaseOpts}</select>`
-            : `<input class="input rb-inp" data-key="checkPhaseId" value="${esc(f.checkPhaseId)}" placeholder="ID kỳ đánh giá" ${dis} />`}
-        </div>
+        <div class="field"><label>Kỳ đánh giá</label>${phaseFieldHtml}</div>
         <div class="field"><label>Loại biểu mẫu</label>
-          <select class="select" id="f-formtype" ${dis}>
-            <option value="OFF" ${f.formType === "OFF" ? "selected" : ""}>OFF</option>
-            <option value="NV" ${f.formType === "NV" ? "selected" : ""}>NV</option>
-            <option value="LD" ${f.formType === "LD" ? "selected" : ""}>LD</option>
-            <option value="360NF" ${f.formType === "360NF" ? "selected" : ""}>360NF</option>
-          </select>
+          <select class="select" id="f-formtype" ${dis}>${ftOpts}${extraFtOpt}</select>
         </div>
         <div class="field"><label>Luồng đánh giá</label>
-          <select class="select" id="f-stream" ${dis}>${streamOpts}</select>
+          <select class="select" id="f-stream" ${dis}>${streamOpts}${extraStreamOpt}</select>
         </div>
         <div class="field"><label>Năm</label><input type="text" class="input rb-inp" data-key="year" value="${esc(f.year)}" placeholder="vd: 2027" ${dis} /></div>
         <div class="field"><label>Thời gian (bắt đầu → kết thúc)</label>
           <div style="display:flex;gap:6px">
-            <input type="date" class="input rb-inp" data-key="startDate" value="${esc(f.startDate)}" style="flex:1" ${dis} />
-            <input type="date" class="input rb-inp" data-key="endDate" value="${esc(f.endDate)}" style="flex:1" ${dis} />
+            <input type="text" class="input rb-date" data-key="startDate" value="${esc(isoToDisplayDate(f.startDate))}" placeholder="dd/MM/yyyy" style="flex:1" ${dis} />
+            <input type="text" class="input rb-date" data-key="endDate" value="${esc(isoToDisplayDate(f.endDate))}" placeholder="dd/MM/yyyy" style="flex:1" ${dis} />
           </div>
         </div>
       </div>
-      <div class="field" style="margin-top:10px"><label>Đơn vị áp dụng</label>${renderOrgSelector()}</div>
+      <div class="field" style="margin-top:10px"><label>Đơn vị áp dụng</label>${renderOrgSelector(dis)}</div>
       ${configHtml}
     </div>`;
 
@@ -499,22 +585,26 @@ _JS = r"""
       el.addEventListener("change", (ev) => {
         const key = ev.target.dataset.key;
         state.form[key] = ev.target.value;
-        if (key === "newPersonId") state.form.newPersonName = "";
         invalidatePreview();
         if (state.mode === "edit_phase" || state.mode === "edit_form" || state.mode === "switch_pool") {
           renderForm();
         }
       });
     });
+    area.querySelectorAll(".rb-date").forEach((el) => {
+      el.addEventListener("change", (ev) => {
+        const key = ev.target.dataset.key;
+        state.form[key] = displayToIsoDate(ev.target.value);
+        invalidatePreview();
+        if (state.mode === "edit_phase" || state.mode === "edit_form") {
+          renderForm();
+        }
+      });
+    });
     const fq = document.getElementById("f-quarterly");
     if (fq) fq.addEventListener("change", (ev) => { state.form.isQuarterly = ev.target.value === "true"; invalidatePreview(); });
-    const fo = document.getElementById("f-orgids-text");
-    if (fo) fo.addEventListener("change", (ev) => {
-      state.form.orgIds = ev.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-      invalidatePreview();
-      if (state.mode === "edit_phase") renderForm();
-    });
     area.querySelectorAll(".org-chip").forEach((el) => el.addEventListener("click", (ev) => {
+      if (state.submitted || state.sending) return;
       const id = ev.currentTarget.dataset.org;
       const set = new Set((state.form.orgIds || []).map(String));
       if (set.has(id)) set.delete(id); else set.add(id);
@@ -524,8 +614,49 @@ _JS = r"""
     }));
   }
 
+  function buildFriendlyPreviewLines(serverLines) {
+    const f = state.form;
+    if (state.mode === "switch_pool") {
+      return [
+        `Pool: ${formatNamed(f.poolName, f.poolId) || "Chưa chọn"}`,
+        `Nhân viên: ${formatNamed(f.employeeName, f.employeeId) || "Chưa chọn"}`,
+        `Vai trò: ${ROLE_LABELS[f.role] || f.role}`,
+        `Người mới: ${f.newPersonId ? formatNamed(f.newPersonName, f.newPersonId) : "Bỏ ủy quyền"}`,
+      ];
+    }
+    if (state.mode === "create_phase" || state.mode === "edit_phase" || state.mode === "edit_form") {
+      const lines = [];
+      const titleName = formatNamed(f.name || curVal("name"), f.id);
+      if (titleName) lines.push(`Tên: ${titleName}`);
+      if (f.startDate || f.endDate) {
+        lines.push(`Thời gian: ${isoToDisplayDate(f.startDate) || "-"} → ${isoToDisplayDate(f.endDate) || "-"}`);
+      }
+      if (state.mode === "create_phase") {
+        lines.push(`Theo quý: ${f.isQuarterly ? "Có" : "Không"}`);
+      }
+      if (f.status) lines.push(`Trạng thái: ${statusLabel(f.status)}`);
+      if (f.orgIds && f.orgIds.length) lines.push(`Đơn vị: ${formatOrgList(f.orgIds)}`);
+      if (state.mode === "edit_phase" && (f.quarterStartDate || f.quarterEndDate)) {
+        lines.push(`Thời gian quý: ${isoToDisplayDate(f.quarterStartDate) || "-"} → ${isoToDisplayDate(f.quarterEndDate) || "-"}`);
+      }
+      return lines;
+    }
+    const header = [
+      `Biểu mẫu: ${formatNamed(f.name, "") || "Chưa nhập"}`,
+      `Kỳ đánh giá: ${getPhaseLabel(f.checkPhaseId) || "Chưa chọn"}`,
+      `Loại biểu mẫu: ${getFormTypeLabel(f.formType)}`,
+      `Luồng đánh giá: ${getStreamLabel(f.reviewStreamCode)}`,
+      `Thời gian: ${isoToDisplayDate(f.startDate) || "-"} → ${isoToDisplayDate(f.endDate) || "-"}`,
+      `Đơn vị: ${formatOrgList(f.orgIds) || "Chưa chọn"}`,
+    ];
+    return header.concat(Array.isArray(serverLines) ? serverLines : []);
+  }
+
   async function validateAndPreview() {
     if (state.submitted || state.sending) return;
+    document.querySelectorAll("#rb-form-area .rb-date").forEach((el) => {
+      state.form[el.dataset.key] = displayToIsoDate(el.value);
+    });
     const f = state.form;
     const phase = state.checkPhases.find((p) => String(p.id) === String(f.checkPhaseId));
     const payload = Object.assign({ mode: state.mode }, f, {
@@ -541,7 +672,9 @@ _JS = r"""
       state.lastValidation = res;
       renderAlerts();
       if (res && res.valid) {
-        const lines = (res.summaryLines || []).map((l) => `<div>• ${esc(l)}</div>`).join("");
+        const lines = buildFriendlyPreviewLines(res.summaryLines)
+          .map((l) => `<div>• ${esc(l)}</div>`)
+          .join("");
         document.getElementById("rb-preview-area").innerHTML =
           `<div class="banner banner-ok"><strong>Bản xem trước hợp lệ (sẵn sàng xác nhận):</strong>${lines}</div>`;
         document.getElementById("rb-confirm").disabled = false;
@@ -627,37 +760,49 @@ _JS = r"""
       switch_pool: "đổi người đánh giá trong pool KPI",
     }[state.mode] || "cập nhật QTNS";
 
-    // Build explicit human-readable message containing every changed/new value
+    // Build human-readable message using business names and dd/MM/yyyy (no raw API codes)
     let shortMsg = "";
     if (state.mode === "edit_phase" || state.mode === "edit_form") {
       const changes = [];
       if (f.name) changes.push(`tên "${f.name}"`);
       if (f.description) changes.push(`mô tả "${f.description}"`);
-      if (f.startDate) changes.push(`ngày bắt đầu ${f.startDate}`);
-      if (f.endDate) changes.push(`ngày kết thúc ${f.endDate}`);
-      if (f.status) changes.push(`trạng thái ${f.status === "bat" ? "bat" : "tat"}`);
+      if (f.startDate) changes.push(`ngày bắt đầu ${isoToDisplayDate(f.startDate)}`);
+      if (f.endDate) changes.push(`ngày kết thúc ${isoToDisplayDate(f.endDate)}`);
+      if (f.status) changes.push(`trạng thái ${statusLabel(f.status)}`);
       if (state.mode === "edit_phase") {
-        if (orgStr) changes.push(`đơn vị ${orgStr}`);
+        if (orgStr) changes.push(`đơn vị ${formatOrgList(f.orgIds)}`);
         if (f.quarterStartDate || f.quarterEndDate) {
-          changes.push(`thời gian quý ${f.quarterStartDate || "-"} → ${f.quarterEndDate || "-"}`);
+          changes.push(`thời gian quý ${isoToDisplayDate(f.quarterStartDate) || "-"} → ${isoToDisplayDate(f.quarterEndDate) || "-"}`);
         }
       }
       const noun = state.mode === "edit_phase" ? "kỳ đánh giá" : "biểu mẫu đánh giá";
-      shortMsg = `Đồng ý sửa ${noun} id ${f.id || "?"}: ${changes.length ? changes.join(", ") : "không có thay đổi"}.`;
+      const targetName = formatNamed(curVal("name") || f.name, f.id);
+      shortMsg = `Đồng ý sửa ${noun} ${targetName}: ${changes.length ? changes.join(", ") : "không có thay đổi"}.`;
     } else if (state.mode === "switch_pool") {
-      const poolDisp = fmtPerson(f.poolName, f.poolId ? "#" + f.poolId : "");
-      const empDisp = fmtPerson(f.employeeName, f.employeeId);
+      const roleDisp = ROLE_LABELS[f.role] || f.role;
+      const poolDisp = formatNamed(f.poolName, f.poolId);
+      const empDisp = formatNamed(f.employeeName, f.employeeId);
       const newDisp = f.newPersonId
-        ? fmtPerson(f.newPersonName, f.newPersonId)
+        ? formatNamed(f.newPersonName, f.newPersonId)
         : (f.role === "nguoi_uy_quyen" ? "bỏ ủy quyền" : "(chưa có)");
-      shortMsg = `Đồng ý đổi ${f.role} trong pool ${poolDisp} cho nhân viên ${empDisp} thành ${newDisp}.`;
+      shortMsg = `Đồng ý đổi ${roleDisp} trong pool ${poolDisp} cho nhân viên ${empDisp} thành ${newDisp}.`;
+    } else if (state.mode === "create_form") {
+      const phaseDisp = getPhaseLabel(f.checkPhaseId);
+      const ftDisp = getFormTypeLabel(f.formType);
+      const stDisp = getStreamLabel(f.reviewStreamCode);
+      const parts = [formatNamed(f.name, f.id)];
+      if (phaseDisp) parts.push(`kỳ ${phaseDisp}`);
+      parts.push(`loại ${ftDisp}`);
+      parts.push(`luồng ${stDisp}`);
+      parts.push(`${isoToDisplayDate(f.startDate) || "-"} → ${isoToDisplayDate(f.endDate) || "-"}`);
+      shortMsg = `Đồng ý ${modeLabel}: ${parts.join(", ")}.`;
     } else {
-      shortMsg = `Đồng ý ${modeLabel}: ${f.name || ("#" + f.id)} (${f.startDate || "-"} → ${f.endDate || "-"}).`;
+      shortMsg = `Đồng ý ${modeLabel}: ${formatNamed(f.name, f.id)} (${isoToDisplayDate(f.startDate) || "-"} → ${isoToDisplayDate(f.endDate) || "-"}).`;
     }
 
-    // Keep formConfig strictly inside structuredContent so the technician chat stays clean (no raw JSON shown)
+    // Keep raw IDs, codes, yyyy-MM-dd dates and formConfig strictly inside structuredContent
     await updateModelContext(
-      `Technician đã xác nhận ${modeLabel}: ${f.name || f.poolId || f.id}`,
+      `Technician đã xác nhận ${modeLabel}: ${formatNamed(f.name || f.poolName, f.poolId || f.id)}`,
       {
         confirmed: true,
         mode: state.mode,

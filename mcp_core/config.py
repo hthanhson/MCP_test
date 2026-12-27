@@ -22,12 +22,12 @@ REQUEST_TYPE_LABELS = {
     2: "Đăng ký nghỉ",
     3: "Công tác / đào tạo",
     4: "Thay đổi phân ca",
-    5: "Sửa giờ vào-ra",
+    5: "Sửa giờ vào - ra",
     6: "Đánh giá hợp đồng",
     7: "Nghỉ việc / chấm dứt HĐLĐ",
     8: "Phân ca bộ phận từ admin (Cần bạn xem)",
     9: "Bảng chấm công bộ phận (Cần bạn xem)",
-    13: "Đăng ký làm thêm giờ (OT)",
+    13: "Làm thêm giờ (OT)",
     14: "Điều chuyển (Cần bạn xem)",
     15: "Bổ nhiệm / miễn nhiệm (Cần bạn xem)",
     16: "Hoàn trả dịch vụ phúc lợi (Cần bạn xem)",
@@ -51,6 +51,17 @@ PROCESS_STATUS_LABELS = {
 }
 
 FORM_TYPES = ("OFF", "NV", "LD", "360NF")
+FORM_TYPE_LABELS = {
+    "OFF": "Tắt / không đánh giá",
+    "NV": "Nhân viên",
+    "LD": "Lãnh đạo",
+    "360NF": "Đánh giá 360",
+}
+ROLE_LABELS = {
+    "nguoi_danh_gia": "Người đánh giá (QLTT)",
+    "nguoi_phe_duyet": "Người phê duyệt (CBLĐ)",
+    "nguoi_uy_quyen": "Người được ủy quyền",
+}
 REVIEW_STREAMS = (
     {"code": "0NF", "name": "0 Level"},
     {"code": "1NF", "name": "1 Level"},
