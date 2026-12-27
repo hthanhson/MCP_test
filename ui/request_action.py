@@ -82,6 +82,7 @@ _JS = r"""
     systemError: "",
     mailTargets: [],
     requests: [],
+    statusEditable: [],
     requestTypeLabels: {},
     validation: { valid: false, errors: [], warnings: [] },
     submitted: false,
@@ -138,9 +139,23 @@ _JS = r"""
     return String(r.newStatusLabel || "").trim() || "Chưa rõ trạng thái";
   }
 
+  function isCancelAction(r) {
+    return String((r && r.action) || "Hủy").trim().toLowerCase().startsWith("h");
+  }
+
+  function isStatusUnselected(r) {
+    const val = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
+    return val === "" || val === "?";
+  }
+
   function isTypeUnselected(r) {
     const val = r.requestTypeId === undefined || r.requestTypeId === null ? "" : String(r.requestTypeId).trim();
     return val === "" || val === "?";
+  }
+
+  function hasAnyUnselectedStatus() {
+    if (state.mode === "mo_khoa_cong") return false;
+    return state.requests.some((r, i) => Boolean(state.statusEditable[i]) && isStatusUnselected(r));
   }
 
   function syncMailTargets() {
@@ -191,7 +206,7 @@ _JS = r"""
     if (warns.length) {
       parts.push(`<div class="banner banner-warn"><strong>Lưu ý:</strong>${warns.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>`);
     }
-    if (!errs.length && !state.systemError && !hasAnyUnselectedType() && state.requests.length) {
+    if (!errs.length && !state.systemError && !hasAnyUnselectedType() && !hasAnyUnselectedStatus() && state.requests.length) {
       parts.push(`<div class="banner banner-ok">Đã kiểm tra: tất cả dòng hợp lệ, sẵn sàng để bạn xác nhận.</div>`);
     }
     box.innerHTML = parts.join("");
@@ -201,14 +216,20 @@ _JS = r"""
       Boolean(state.systemError) ||
       errs.length > 0 ||
       hasAnyUnselectedType() ||
+      hasAnyUnselectedStatus() ||
       state.requests.length === 0;
     document.getElementById("ra-cancel").disabled = state.submitted || state.sending;
     document.getElementById("ra-validate").disabled = state.submitted || state.sending;
+    const missingLabel = hasAnyUnselectedType() && hasAnyUnselectedStatus()
+      ? "Chưa chọn loại đơn và trạng thái mới"
+      : (hasAnyUnselectedType()
+          ? "Chưa chọn loại đơn"
+          : (hasAnyUnselectedStatus() ? "Chưa chọn trạng thái mới" : `${state.requests.length} dòng hợp lệ`));
     document.getElementById("ra-hint").textContent = state.submitted
       ? "Đã gửi xác nhận"
       : (allErrs.length
           ? `${allErrs.length} lỗi — rê chuột vào icon cảnh báo góc trên phải để xem`
-          : (hasAnyUnselectedType() ? "Chưa chọn loại đơn" : `${state.requests.length} dòng hợp lệ`));
+          : missingLabel);
   }
 
   function buildGroupHeader(tkCode, tkId, colSpan) {
@@ -239,20 +260,23 @@ _JS = r"""
     return `<select class="select input-sm cell-select-type ra-field" data-idx="${i}" data-key="requestTypeId" style="${isUnknown ? "border-color:var(--warn-fg)" : ""}" ${dis}>${opts.join("")}</select>`;
   }
 
-  function buildStatusSelectHtml(r, i, dis) {
+  function buildStatusCellHtml(r, i, dis) {
+    if (!state.statusEditable[i]) {
+      return `<span>${esc(getStatusLabel(r))}</span>`;
+    }
     const stVal = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
-    const isCancelAction = String(r.action || "Hủy").startsWith("H");
-    const matchedStandard = stVal === "2" || stVal === "4" || stVal === "6";
+    const isUnknown = stVal === "" || stVal === "?";
     const opts = [];
-    if (!matchedStandard) {
-      const otherLabel = String(r.newStatusLabel || "").trim() || "Chưa rõ trạng thái";
-      opts.push(`<option value="${esc(stVal)}" selected>${esc(otherLabel)}</option>`);
+    if (isUnknown) {
+      opts.push(`<option value="" selected>Chọn trạng thái</option>`);
     }
     STATUS_OPTIONS.forEach((o) => {
-      const optDis = o.value === "2" && isCancelAction ? "disabled" : "";
-      opts.push(`<option value="${esc(o.value)}" ${stVal === o.value ? "selected" : ""} ${optDis}>${esc(o.label)}</option>`);
+      opts.push(`<option value="${esc(o.value)}" ${!isUnknown && stVal === o.value ? "selected" : ""}>${esc(o.label)}</option>`);
     });
-    return `<select class="select input-sm cell-select-st ra-field" data-idx="${i}" data-key="newProcessStatusId" ${dis}>${opts.join("")}</select>`;
+    return (
+      `<select class="select input-sm cell-select-st ra-field" data-idx="${i}" data-key="newProcessStatusId" style="${isUnknown ? "border-color:var(--warn-fg)" : ""}" ${dis}>${opts.join("")}</select>` +
+      `<div style="font-size:11px;margin-top:3px;color:var(--warn-fg)">Chọn đúng trạng thái đang có của đơn trên ILVG</div>`
+    );
   }
 
   function renderTable() {
@@ -352,12 +376,9 @@ _JS = r"""
             </td>
             <td>${buildTypeSelectHtml(r, i, dis)}</td>
             <td>
-              <select class="select input-sm ra-field" data-idx="${i}" data-key="action" ${dis}>
-                <option value="Hủy" ${String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Hủy</option>
-                <option value="Cập nhật" ${!String(r.action || "Hủy").startsWith("H") ? "selected" : ""}>Cập nhật</option>
-              </select>
+              <span class="badge ${isCancelAction(r) ? "badge-warn" : "badge-info"}">${esc(isCancelAction(r) ? "Hủy" : (r.action || "Cập nhật"))}</span>
             </td>
-            <td>${buildStatusSelectHtml(r, i, dis)}</td>
+            <td>${buildStatusCellHtml(r, i, dis)}</td>
             <td>
               <div style="display:flex;gap:4px">
                 <input type="text" class="input input-sm cell-input-date ra-field" data-idx="${i}" data-key="startDate" value="${esc(sdDisp)}" placeholder="dd/MM/yyyy" ${dis} />
@@ -403,13 +424,7 @@ _JS = r"""
       state.requests[idx].requestTypeName = raw ? (REQUEST_TYPE_OPTION_MAP[raw] || state.requestTypeLabels[raw] || "") : "";
     } else if (key === "newProcessStatusId") {
       state.requests[idx].newProcessStatusId = raw;
-      if (STATUS_OPTION_MAP[raw]) state.requests[idx].newStatusLabel = STATUS_OPTION_MAP[raw];
-    } else if (key === "action") {
-      state.requests[idx].action = raw;
-      if (raw === "Hủy") {
-        state.requests[idx].newProcessStatusId = "4";
-        state.requests[idx].newStatusLabel = "Đã hủy";
-      }
+      state.requests[idx].newStatusLabel = raw ? (STATUS_OPTION_MAP[raw] || "") : "";
     } else {
       state.requests[idx][key] = raw;
     }
@@ -458,7 +473,19 @@ _JS = r"""
     if (data.systemError !== undefined) state.systemError = String(data.systemError || "");
     if (Array.isArray(data.mailTargets)) state.mailTargets = data.mailTargets;
     if (Array.isArray(data.requests)) {
-      state.requests = data.requests.map((r) => Object.assign({}, r));
+      state.requests = data.requests.map((r) => {
+        const copy = Object.assign({}, r);
+        if (state.mode !== "mo_khoa_cong" && isCancelAction(copy)) {
+          copy.newProcessStatusId = "4";
+          copy.newStatusLabel = "Đã hủy";
+        }
+        return copy;
+      });
+      state.statusEditable = state.requests.map((r) => {
+        if (state.mode === "mo_khoa_cong" || isCancelAction(r)) return false;
+        const initSt = r.newProcessStatusId === undefined || r.newProcessStatusId === null ? "" : String(r.newProcessStatusId).trim();
+        return initSt === "" || initSt === "?";
+      });
       state.submitted = false;
       state.sending = false;
     }
@@ -473,7 +500,7 @@ _JS = r"""
   document.getElementById("ra-confirm").addEventListener("click", async () => {
     if (state.submitted || state.sending) return;
     await runValidation();
-    if (!state.validation || !state.validation.valid || hasAnyUnselectedType() || state.systemError) return;
+    if (!state.validation || !state.validation.valid || hasAnyUnselectedType() || hasAnyUnselectedStatus() || state.systemError) return;
     state.sending = true;
     renderTable();
 
